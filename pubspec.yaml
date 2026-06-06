@@ -1,0 +1,58 @@
+name: doc_scanner
+description: Professional-grade Flutter document scanner (CamScanner/Adobe Scan class).
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+  flutter: ">=3.19.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # ── Camera & imaging ──────────────────────────────────────────────
+  camera: ^0.11.0            # Live camera feed + frame streaming (startImageStream)
+  image: ^4.2.0             # Pure-Dart pixel manipulation (grayscale, threshold, contrast) — isolate-safe
+  opencv_dart: ^1.0.4       # CV pipeline: Canny + findContours + approxPolyDP + warpPerspective
+  #                           NOTE: opencv_dart was renamed across releases. If resolution fails,
+  #                           swap for `dartcv4` + `opencv_core` (the 1.4.x successor) — same cv.* API.
+  google_mlkit_document_scanner: ^0.3.0  # OPTIONAL turnkey native scanner (fastest path to production)
+  google_mlkit_text_recognition: ^0.13.0 # On-device OCR → invisible text layer for searchable PDFs
+  #                           NOTE: shares `google_mlkit_commons` with the scanner above; if pub
+  #                           resolution conflicts, align both google_mlkit_* versions.
+
+  # ── Export ────────────────────────────────────────────────────────
+  pdf: ^3.11.0              # Multi-page PDF assembly
+  printing: ^5.13.0         # PDF preview / share-sheet / print
+
+  # ── Storage ───────────────────────────────────────────────────────
+  path_provider: ^2.1.3     # App documents / cache directories (scoped-storage safe)
+  path: ^1.9.0              # Cross-platform path joining
+  hive: ^2.2.3              # Lightweight gallery metadata store (title, page paths, tags)
+  hive_flutter: ^1.1.0      # Hive init + reactive boxes for Flutter
+
+  # ── State / DI / functional ──────────────────────────────────────
+  flutter_bloc: ^8.1.6      # State management for the multi-stage async pipeline
+  bloc_concurrency: ^0.2.5  # droppable() transformer — drops camera frames while one is processing
+  stream_transform: ^2.1.0  # throttle() — caps frame->edge-detection emissions at ~6 FPS
+  dartz: ^0.10.1            # Either<Failure, T> functional error handling across layers
+  get_it: ^7.7.0            # Service locator / dependency injection
+  equatable: ^2.0.5         # Value equality for entities, events & states
+
+  # ── Misc ──────────────────────────────────────────────────────────
+  uuid: ^4.4.2              # Stable IDs for documents & pages
+  intl: ^0.19.0             # Date formatting in the gallery
+  permission_handler: ^11.3.1  # Runtime camera/storage permission requests
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  bloc_test: ^9.1.7         # Given/when/then testing for the ScannerBloc
+  mocktail: ^1.0.4          # Null-safe mocking (no codegen) for repo/use cases
+  # NOTE: no hive_generator/build_runner — the metadata store uses JSON-as-string,
+  # not generated TypeAdapters, so there is no codegen step.
+
+flutter:
+  uses-material-design: true

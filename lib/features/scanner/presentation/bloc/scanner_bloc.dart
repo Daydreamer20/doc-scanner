@@ -1,0 +1,379 @@
+import 'dart:typed_data';
+
+import 'package:bloc_concurrency/bloc_concurrency.dart';
+import 'package:equatable/equatable.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:stream_transform/stream_transform.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../../../core/constants/app_constants.dart';
+import '../../../../core/errors/failures.dart';
+import '../../domain/entities/document_page.dart';
+import '../../domain/entities/quadrilateral.dart';
+import '../../domain/entities/scanned_document.dart';
+import '../../domain/repositories/scanner_repository.dart';
+import '../../domain/usecases/detect_edges.dart';
+import '../../domain/usecases/detect_edges_in_file.dart';
+import '../../domain/usecases/enhance_image.dart';
+import '../../domain/usecases/export_pdf.dart';
+import '../../domain/usecases/generate_thumbnails.dart';
+import '../../domain/usecases/warp_perspective.dart';
+
+part 'scanner_event.dart';
+part 'scanner_state.dart';
+
+/// Throttle (cap the rate) THEN droppable (ignore new events while one is being
+/// processed). The order matters:
+///   • throttle  → at most one frame per [AppConstants.frameThrottle] window,
+///                  so we target ~6 FPS instead of the camera's 30.
+///   • droppable → if detection for the previous frame is still running, drop
+///                  the incoming frame rather than queueing it; a backlog would
+///                  make the overlay lag further and further behind reality.
+EventTransformer<E> _throttleDroppable<E>(Duration duration) {
+  return (events, mapper) =>
+      droppable<E>().call(events.throttle(duration), mapper);
+}
+
+class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
+  ScannerBloc({
+    required DetectEdges detectEdges,
+    required DetectEdgesInFile detectEdgesInFile,
+    required WarpPerspective warpPerspective,
+    required EnhanceImage enhanceImage,
+    required ExportPdf exportPdf,
+    required GenerateThumbnails generateThumbnails,
+    required ScannerRepository repository,
+    Uuid? uuid,
+  })  : _detectEdges = detectEdges,
+        _detectEdgesInFile = detectEdgesInFile,
+        _warpPerspective = warpPerspective,
+        _enhanceImage = enhanceImage,
+        _exportPdf = exportPdf,
+        _generateThumbnails = generateThumbnails,
+        _repository = repository,
+        _uuid = uuid ?? const Uuid(),
+        super(const ScannerState()) {
+    on<ScannerStarted>(_onStarted);
+    on<CameraFrameReceived>(
+      _onFrame,
+      transformer: _throttleDroppable(AppConstants.frameThrottle),
+    );
+    on<AutoCaptureToggled>(_onAutoCaptureToggled);
+    on<StillCaptured>(_onStillCaptured);
+    on<ThumbnailsRequested>(_onThumbnailsRequested);
+    on<CornersConfirmed>(_onCornersConfirmed);
+    on<PageReEdited>(_onPageReEdited);
+    on<PagesReordered>(_onPagesReordered);
+    on<ExportRequested>(_onExportRequested);
+    on<ScannerReset>(_onReset);
+  }
+
+  final DetectEdges _detectEdges;
+  final DetectEdgesInFile _detectEdgesInFile;
+  final WarpPerspective _warpPerspective;
+  final EnhanceImage _enhanceImage;
+  final ExportPdf _exportPdf;
+  final GenerateThumbnails _generateThumbnails;
+  final ScannerRepository _repository;
+  final Uuid _uuid;
+
+  /// Consecutive stable frames — kept OUT of state so it doesn't trigger
+  /// rebuilds; only the resulting [ScannerState.isStable] flag does.
+  int _stableFrames = 0;
+
+  /// The image path the in-flight thumbnail generation belongs to, so a newer
+  /// request (a different page) invalidates a slow older one.
+  String? _thumbnailSource;
+
+  void _onStarted(ScannerStarted e, Emitter<ScannerState> emit) {
+    emit(state.copyWith(status: ScannerStatus.cameraReady, clearFailure: true));
+  }
+
+  Future<void> _onFrame(
+    CameraFrameReceived e,
+    Emitter<ScannerState> emit,
+  ) async {
+    // Use case returns Either — we never see an exception here.
+    final result = await _detectEdges(
+      DetectEdgesParams(luma: e.luma, width: e.width, height: e.height),
+    );
+
+    result.fold(
+      // No document found → clear the overlay and reset the stability streak.
+      (_) {
+        _stableFrames = 0;
+        if (state.detectedQuad != null || state.isStable) {
+          emit(state.copyWith(clearQuad: true, isStable: false));
+        }
+      },
+      (quad) {
+        // Stability: mean corner travel since last frame, normalised by frame
+        // width so the threshold is resolution-independent.
+        final prev = state.detectedQuad;
+        if (prev != null) {
+          final shift = quad.meanCornerShift(prev) / e.width;
+          if (shift < AppConstants.autoCaptureStability) {
+            _stableFrames++;
+          } else {
+            _stableFrames = 0;
+          }
+        } else {
+          _stableFrames = 0;
+        }
+        final stable = _stableFrames >= AppConstants.autoCaptureStableFrames;
+
+        emit(
+          state.copyWith(
+            status: ScannerStatus.cameraReady,
+            detectedQuad: quad,
+            frameWidth: e.width,
+            frameHeight: e.height,
+            isStable: stable,
+          ),
+        );
+      },
+    );
+  }
+
+  void _onAutoCaptureToggled(AutoCaptureToggled e, Emitter<ScannerState> emit) {
+    emit(state.copyWith(autoCapture: e.enabled));
+  }
+
+  /// A still was taken. Re-detect on the FULL-RES image, then branch:
+  ///  • hands-free (wasAuto) + confident crop → auto-warp + auto-enhance + add,
+  ///    staying on the camera (genuinely automatic scanning);
+  ///  • otherwise → hand off to the manual edit screen, seeded with whatever was
+  ///    detected (EditPage falls back to a default inset quad if nothing was).
+  Future<void> _onStillCaptured(
+    StillCaptured e,
+    Emitter<ScannerState> emit,
+  ) async {
+    _stableFrames = 0;
+    emit(
+      state.copyWith(
+        status: ScannerStatus.processing,
+        clearQuad: true,
+        isStable: false,
+        clearFailure: true,
+      ),
+    );
+
+    final detection = await _detectEdgesInFile(e.imagePath);
+    await detection.fold(
+      (_) async => _emitManualEdit(emit, e.imagePath, null),
+      (d) async {
+        final ratio = d.corners.area / (d.width * d.height);
+        final confident = ratio >= AppConstants.autoCropMinAreaRatio;
+        if (e.wasAuto && confident) {
+          await _autoProcess(emit, e.imagePath, d.corners);
+        } else {
+          _emitManualEdit(emit, e.imagePath, d.corners);
+        }
+      },
+    );
+  }
+
+  /// Park the still for the edit screen, seeding the detected corners (or
+  /// explicitly clearing the seed when detection failed).
+  void _emitManualEdit(
+    Emitter<ScannerState> emit,
+    String path,
+    Quadrilateral? quad,
+  ) {
+    emit(
+      state.copyWith(
+        status: ScannerStatus.capturing,
+        capturedPath: path,
+        initialQuad: quad,
+        clearInitialQuad: quad == null,
+        filterThumbnails: const {}, // drop the previous capture's previews
+      ),
+    );
+  }
+
+  /// Warp + enhance with the default look and append the page — no edit screen.
+  Future<void> _autoProcess(
+    Emitter<ScannerState> emit,
+    String path,
+    Quadrilateral corners,
+  ) async {
+    const filter = FilterType.magicColor; // sensible hands-free default
+    final warped = await _warpPerspective(
+      WarpPerspectiveParams(imagePath: path, corners: corners),
+    );
+    await warped.fold((f) async => emit(_fail(f)), (warpedPath) async {
+      final enhanced = await _enhanceImage(
+        EnhanceImageParams(imagePath: warpedPath, filter: filter),
+      );
+      enhanced.fold((f) => emit(_fail(f)), (processed) {
+        final page = DocumentPage(
+          id: _uuid.v4(),
+          originalImagePath: path,
+          processedImagePath: processed,
+          corners: corners,
+          filter: filter,
+          order: state.pages.length,
+        );
+        emit(
+          state.copyWith(
+            status: ScannerStatus.documentReady,
+            pages: [...state.pages, page],
+            clearCaptured: true,
+          ),
+        );
+      });
+    });
+  }
+
+  /// Generate the carousel thumbnails off-thread; merge them into state when
+  /// ready. Failures are silent — the carousel just falls back to the raw still.
+  /// Works for BOTH a fresh capture and a re-edit (any source path), keyed on
+  /// [_thumbnailSource] rather than [capturedPath].
+  Future<void> _onThumbnailsRequested(
+    ThumbnailsRequested e,
+    Emitter<ScannerState> emit,
+  ) async {
+    _thumbnailSource = e.imagePath;
+    // Drop any previous page's previews immediately so the carousel can't show
+    // thumbnails of the wrong image while the new ones are generating.
+    if (state.filterThumbnails.isNotEmpty) {
+      emit(state.copyWith(filterThumbnails: const {}));
+    }
+    final result = await _generateThumbnails(e.imagePath);
+    result.fold(
+      (_) {
+        /* keep raw-still fallback */
+      },
+      (thumbs) {
+        // Apply only if no newer request has superseded this one.
+        if (_thumbnailSource == e.imagePath) {
+          emit(state.copyWith(filterThumbnails: thumbs));
+        }
+      },
+    );
+  }
+
+  /// Warp → enhance → append finished page. Both heavy ops run off-thread
+  /// (OpenCV native worker / Dart isolate) inside the data layer.
+  Future<void> _onCornersConfirmed(
+    CornersConfirmed e,
+    Emitter<ScannerState> emit,
+  ) async {
+    emit(state.copyWith(status: ScannerStatus.processing, clearFailure: true));
+
+    final warped = await _warpPerspective(
+      WarpPerspectiveParams(imagePath: e.imagePath, corners: e.corners),
+    );
+
+    await warped.fold((f) async => emit(_fail(f)), (warpedPath) async {
+      final enhanced = await _enhanceImage(
+        EnhanceImageParams(imagePath: warpedPath, filter: e.filter),
+      );
+      enhanced.fold((f) => emit(_fail(f)), (processedPath) {
+        final page = DocumentPage(
+          id: _uuid.v4(),
+          originalImagePath: e.imagePath,
+          processedImagePath: processedPath,
+          corners: e.corners,
+          filter: e.filter,
+          order: state.pages.length,
+        );
+        emit(
+          state.copyWith(
+            status: ScannerStatus.documentReady,
+            pages: [...state.pages, page],
+            clearCaptured: true,
+          ),
+        );
+      });
+    });
+  }
+
+  /// Re-edit an existing page: re-warp from its ORIGINAL capture with the new
+  /// corners, re-enhance with the new filter, and replace it in place — id and
+  /// order preserved so reorder/persistence stay intact.
+  Future<void> _onPageReEdited(
+    PageReEdited e,
+    Emitter<ScannerState> emit,
+  ) async {
+    final idx = state.pages.indexWhere((p) => p.id == e.pageId);
+    if (idx == -1) return;
+    final page = state.pages[idx];
+
+    emit(state.copyWith(status: ScannerStatus.processing, clearFailure: true));
+    final warped = await _warpPerspective(
+      WarpPerspectiveParams(
+        imagePath: page.originalImagePath,
+        corners: e.corners,
+      ),
+    );
+    await warped.fold((f) async => emit(_fail(f)), (warpedPath) async {
+      final enhanced = await _enhanceImage(
+        EnhanceImageParams(imagePath: warpedPath, filter: e.filter),
+      );
+      enhanced.fold((f) => emit(_fail(f)), (processed) {
+        final pages = [...state.pages];
+        pages[idx] = page.copyWith(
+          processedImagePath: processed,
+          corners: e.corners,
+          filter: e.filter,
+        );
+        emit(state.copyWith(status: ScannerStatus.documentReady, pages: pages));
+      });
+    });
+  }
+
+  void _onPagesReordered(PagesReordered e, Emitter<ScannerState> emit) {
+    final pages = [...state.pages];
+    var newIndex = e.newIndex;
+    if (newIndex > e.oldIndex) newIndex -= 1; // ReorderableListView convention
+    final moved = pages.removeAt(e.oldIndex);
+    pages.insert(newIndex, moved);
+    // Rewrite the `order` field so persistence/export stay consistent.
+    for (var i = 0; i < pages.length; i++) {
+      pages[i] = pages[i].copyWith(order: i);
+    }
+    emit(state.copyWith(pages: pages));
+  }
+
+  Future<void> _onExportRequested(
+    ExportRequested e,
+    Emitter<ScannerState> emit,
+  ) async {
+    if (state.pages.isEmpty) return;
+    emit(state.copyWith(status: ScannerStatus.exporting, clearFailure: true));
+
+    final now = DateTime.now();
+    final document = ScannedDocument(
+      id: _uuid.v4(),
+      title: e.title,
+      pages: state.pages,
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    // Persist metadata first (so the gallery has it even if sharing is cancelled).
+    await _repository.saveDocument(document);
+
+    final pdf = await _exportPdf(
+      ExportPdfParams(document: document, searchable: e.searchable),
+    );
+    pdf.fold(
+      (f) => emit(_fail(f)),
+      (path) => emit(
+        state.copyWith(
+          status: ScannerStatus.documentReady,
+          exportedPdfPath: path,
+        ),
+      ),
+    );
+  }
+
+  void _onReset(ScannerReset e, Emitter<ScannerState> emit) {
+    _stableFrames = 0;
+    emit(const ScannerState(status: ScannerStatus.cameraReady));
+  }
+
+  ScannerState _fail(Failure f) =>
+      state.copyWith(status: ScannerStatus.failure, failure: f);
+}

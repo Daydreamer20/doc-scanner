@@ -1,0 +1,16 @@
+# Static analysis configuration. `flutter_lints` is the community-standard
+# baseline; a few extra high-signal rules are layered on top.
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - "**/*.g.dart" # generated (e.g. future hive adapters)
+
+linter:
+  rules:
+    # No stray prints — use AppLogger (dart:developer) instead.
+    avoid_print: true
+    # Prefer the concise `super.x` constructor parameter form (used throughout).
+    use_super_parameters: true
+    # Catch accidental returns of the wrong type early.
+    always_declare_return_types: true
