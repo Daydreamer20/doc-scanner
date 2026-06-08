@@ -31,6 +31,17 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+
+            // R8 disabled: google_mlkit_text_recognition references optional
+            // Chinese/Devanagari/Japanese/Korean recognizer classes we don't
+            // bundle (Latin only), so R8 fails with "missing class". Disabling
+            // minify yields a larger but fully-working APK. For a production,
+            // size-optimized build, set isMinifyEnabled = true and add to
+            // android/app/proguard-rules.pro:
+            //   -dontwarn com.google.mlkit.vision.text.**
+            //   -keep class com.google.mlkit.** { *; }
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }
