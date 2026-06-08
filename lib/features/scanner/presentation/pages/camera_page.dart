@@ -227,10 +227,11 @@ class _CameraPageState extends State<CameraPage> with WidgetsBindingObserver {
     final c = _controller;
     if (c == null || _isCapturing) return;
 
-    // Decide hands-free BEFORE the shot — `isStable` changes the moment we stop
-    // streaming. AUTO + a locked-on quad ⇒ let the bloc attempt auto-crop.
+    // Decide hands-free BEFORE the shot — readiness changes the moment we stop
+    // streaming. AUTO + a fully-ready quad (big, steady, sharp) ⇒ let the bloc
+    // attempt auto-crop.
     final bloc = context.read<ScannerBloc>();
-    final wasAuto = bloc.state.autoCapture && bloc.state.isStable;
+    final wasAuto = bloc.state.autoCapture && bloc.state.readyToCapture;
 
     setState(() => _isCapturing = true);
     try {
@@ -278,6 +279,16 @@ class _CameraPageState extends State<CameraPage> with WidgetsBindingObserver {
     }
   }
 
+  /// The coach-mark message for the current auto-capture readiness — tells the
+  /// user exactly what's holding capture back (size, steadiness, or focus).
+  String _coachText(ScannerState s) => switch (s.readiness) {
+        CaptureReadiness.noDocument => 'Point at a document',
+        CaptureReadiness.tooSmall => 'Move closer to the page',
+        CaptureReadiness.notSteady => 'Hold steady…',
+        CaptureReadiness.blurry => 'Hold still — focusing',
+        CaptureReadiness.ready => s.autoCapture ? 'Capturing…' : 'Ready ✓',
+      };
+
   /// Clockwise quarter-turns to align the sensor frame with the portrait
   /// preview, + whether to mirror (front camera).
   ({int turns, bool mirror}) _orientation() {
@@ -321,10 +332,11 @@ class _CameraPageState extends State<CameraPage> with WidgetsBindingObserver {
             ),
           ),
 
-          // Live edge overlay.
+          // Live edge overlay — turns green only when the quad is fully ready.
           BlocBuilder<ScannerBloc, ScannerState>(
             buildWhen: (a, b) =>
-                a.detectedQuad != b.detectedQuad || a.isStable != b.isStable,
+                a.detectedQuad != b.detectedQuad ||
+                a.readyToCapture != b.readyToCapture,
             builder: (context, state) {
               final quad = state.detectedQuad;
               if (quad == null) return const SizedBox.shrink();
@@ -337,7 +349,7 @@ class _CameraPageState extends State<CameraPage> with WidgetsBindingObserver {
                   ),
                   quarterTurns: o.turns,
                   mirror: o.mirror,
-                  isStable: state.isStable,
+                  isStable: state.readyToCapture,
                 ),
               );
             },
@@ -354,7 +366,7 @@ class _CameraPageState extends State<CameraPage> with WidgetsBindingObserver {
           // Controls + auto-capture trigger.
           BlocConsumer<ScannerBloc, ScannerState>(
             listenWhen: (a, b) =>
-                a.isStable != b.isStable ||
+                a.readyToCapture != b.readyToCapture ||
                 (a.detectedQuad == null) != (b.detectedQuad == null),
             listener: (context, state) {
               // Ignore the transient quad-clear emitted during capture/processing.
@@ -363,16 +375,18 @@ class _CameraPageState extends State<CameraPage> with WidgetsBindingObserver {
                 _autoDisarmed = false; // document left frame → re-arm
                 return;
               }
-              // Hands-free: fire ONCE when the quad locks; stay disarmed until a
-              // new document appears so we never double-capture the same page.
-              if (state.autoCapture && state.isStable && !_autoDisarmed) {
+              // Hands-free: fire ONCE the document is big, steady AND in focus;
+              // stay disarmed until a new document appears so we never double-
+              // capture the same page.
+              if (state.autoCapture && state.readyToCapture && !_autoDisarmed) {
                 _autoDisarmed = true;
                 _capture();
               }
             },
             builder: (context, state) {
               return CameraOverlay(
-                isStable: state.isStable,
+                ready: state.readyToCapture,
+                coachText: _coachText(state),
                 hasDocument: state.hasDocumentInView,
                 autoCapture: state.autoCapture,
                 flashOn: _flashOn,

@@ -31,4 +31,37 @@ void main() {
       expect(ImageUtils.windowSum(integral, stride, 0, 1, 1, 1), 7);
     });
   });
+
+  group('laplacianVariance (auto-capture focus metric)', () {
+    const w = 8;
+    const h = 8;
+
+    Uint8List flat(int v) => Uint8List(w * h)..fillRange(0, w * h, v);
+
+    test('a flat field has no high-frequency energy → 0', () {
+      expect(
+        ImageUtils.laplacianVariance(flat(128), w, h, 0, 0, w - 1, h - 1),
+        0,
+      );
+    });
+
+    test('a sharp checkerboard scores far higher than a flat field', () {
+      final checker = Uint8List(w * h);
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          checker[y * w + x] = (x + y).isEven ? 0 : 255;
+        }
+      }
+      final flatVar =
+          ImageUtils.laplacianVariance(flat(200), w, h, 0, 0, w - 1, h - 1);
+      final sharpVar =
+          ImageUtils.laplacianVariance(checker, w, h, 0, 0, w - 1, h - 1);
+      expect(sharpVar, greaterThan(flatVar));
+      expect(sharpVar, greaterThan(100000)); // ~1020² at every interior pixel
+    });
+
+    test('degenerate window returns 0 (no crash)', () {
+      expect(ImageUtils.laplacianVariance(flat(50), w, h, 5, 5, 1, 1), 0);
+    });
+  });
 }

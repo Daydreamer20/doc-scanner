@@ -4,7 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   Widget harness({
-    required bool isStable,
+    required bool ready,
+    required String coachText,
     required bool hasDocument,
     required int pageCount,
     VoidCallback? onCapture,
@@ -12,7 +13,8 @@ void main() {
     return MaterialApp(
       home: Scaffold(
         body: CameraOverlay(
-          isStable: isStable,
+          ready: ready,
+          coachText: coachText,
           hasDocument: hasDocument,
           autoCapture: false,
           flashOn: false,
@@ -26,22 +28,25 @@ void main() {
     );
   }
 
-  testWidgets('shows the page count and the locked-on coach mark', (
+  testWidgets('shows the page count and the coach mark text', (
     tester,
   ) async {
     await tester.pumpWidget(
-      harness(isStable: true, hasDocument: true, pageCount: 3),
+      harness(ready: true, coachText: 'Ready ✓', hasDocument: true, pageCount: 3),
     );
 
     expect(find.text('3'), findsOneWidget);
-    expect(find.text('Hold steady ✓'), findsOneWidget);
+    expect(find.text('Ready ✓'), findsOneWidget);
   });
 
-  testWidgets('prompts to point at a document when none is detected', (
-    tester,
-  ) async {
+  testWidgets('renders the provided coach text', (tester) async {
     await tester.pumpWidget(
-      harness(isStable: false, hasDocument: false, pageCount: 0),
+      harness(
+        ready: false,
+        coachText: 'Point at a document',
+        hasDocument: false,
+        pageCount: 0,
+      ),
     );
 
     expect(find.text('Point at a document'), findsOneWidget);
@@ -51,7 +56,8 @@ void main() {
     var captured = false;
     await tester.pumpWidget(
       harness(
-        isStable: true,
+        ready: true,
+        coachText: 'Ready ✓',
         hasDocument: true,
         pageCount: 0,
         onCapture: () => captured = true,

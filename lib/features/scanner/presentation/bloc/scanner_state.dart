@@ -17,6 +17,12 @@ enum ScannerStatus {
   failure,
 }
 
+/// Why hands-free auto-capture is (not) firing — drives the on-screen coach mark
+/// AND the trigger. Capture only happens at [ready]: a document is detected, big
+/// enough ([CaptureReadiness.tooSmall] otherwise), steady ([notSteady]) AND in
+/// focus ([blurry]). The order mirrors the guidance priority.
+enum CaptureReadiness { noDocument, tooSmall, notSteady, blurry, ready }
+
 class ScannerState extends Equatable {
   const ScannerState({
     this.status = ScannerStatus.initial,
@@ -24,6 +30,8 @@ class ScannerState extends Equatable {
     this.frameWidth = 0,
     this.frameHeight = 0,
     this.isStable = false,
+    this.readiness = CaptureReadiness.noDocument,
+    this.sharpness = 0,
     this.autoCapture = false,
     this.pages = const [],
     this.capturedPath,
@@ -44,9 +52,21 @@ class ScannerState extends Equatable {
   final int frameWidth;
   final int frameHeight;
 
-  /// The quad has held still long enough to auto-capture / show "hold steady ✓".
+  /// The quad has held still long enough (corner travel below threshold).
   final bool isStable;
+
+  /// Full hands-free gate: detected + big enough + steady + sharp. Drives the
+  /// coach mark and the auto-capture trigger.
+  final CaptureReadiness readiness;
+
+  /// Latest focus score (variance of Laplacian) of the document region — exposed
+  /// for tuning/diagnostics.
+  final double sharpness;
+
   final bool autoCapture;
+
+  /// True only when every auto-capture precondition is met.
+  bool get readyToCapture => readiness == CaptureReadiness.ready;
 
   /// Finished pages accumulated this session.
   final List<DocumentPage> pages;
@@ -74,6 +94,8 @@ class ScannerState extends Equatable {
     int? frameWidth,
     int? frameHeight,
     bool? isStable,
+    CaptureReadiness? readiness,
+    double? sharpness,
     bool? autoCapture,
     List<DocumentPage>? pages,
     String? capturedPath,
@@ -92,6 +114,8 @@ class ScannerState extends Equatable {
       frameWidth: frameWidth ?? this.frameWidth,
       frameHeight: frameHeight ?? this.frameHeight,
       isStable: isStable ?? this.isStable,
+      readiness: readiness ?? this.readiness,
+      sharpness: sharpness ?? this.sharpness,
       autoCapture: autoCapture ?? this.autoCapture,
       pages: pages ?? this.pages,
       capturedPath: clearCaptured ? null : (capturedPath ?? this.capturedPath),
@@ -114,6 +138,8 @@ class ScannerState extends Equatable {
         frameWidth,
         frameHeight,
         isStable,
+        readiness,
+        sharpness,
         autoCapture,
         pages,
         capturedPath,

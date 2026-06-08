@@ -19,6 +19,17 @@ class AppConstants {
   /// Number of consecutive stable frames required before auto-capture.
   static const int autoCaptureStableFrames = 8;
 
+  /// Hands-free auto-capture only fires once the detected document fills at
+  /// least this fraction of the frame — "page size confirmed" (stops it firing
+  /// on a small, far-away page). Higher than [minQuadAreaRatio] (mere detection).
+  static const double autoCaptureMinAreaRatio = 0.25;
+
+  /// Minimum focus score (variance of the Laplacian over the document region)
+  /// before auto-capture fires — "text clarity confirmed". A blurry/out-of-focus
+  /// frame scores low and is held back. DEVICE-TUNABLE: raise for stricter
+  /// sharpness, lower if a known-sharp page won't trigger on your camera.
+  static const double autoCaptureMinSharpness = 60.0;
+
   /// On an auto-capture, the re-detected quad on the full still must cover at
   /// least this fraction of the image to SKIP the manual edit screen. Below it,
   /// we open the editor so the user can fix a low-confidence crop.

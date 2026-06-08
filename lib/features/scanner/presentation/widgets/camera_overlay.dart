@@ -6,7 +6,8 @@ import 'package:flutter/material.dart';
 class CameraOverlay extends StatelessWidget {
   const CameraOverlay({
     super.key,
-    required this.isStable,
+    required this.ready,
+    required this.coachText,
     required this.hasDocument,
     required this.autoCapture,
     required this.flashOn,
@@ -17,7 +18,13 @@ class CameraOverlay extends StatelessWidget {
     required this.onOpenReview,
   });
 
-  final bool isStable;
+  /// True when every auto-capture precondition is met (big, steady, sharp) — the
+  /// capture ring + coach mark go green.
+  final bool ready;
+
+  /// The guidance message to show (computed upstream from capture readiness).
+  final String coachText;
+
   final bool hasDocument;
   final bool autoCapture;
   final bool flashOn;
@@ -29,12 +36,6 @@ class CameraOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final coachText = !hasDocument
-        ? 'Point at a document'
-        : isStable
-            ? 'Hold steady ✓'
-            : 'Align the edges…';
-
     return SafeArea(
       child: Column(
         children: [
@@ -65,7 +66,7 @@ class CameraOverlay extends StatelessWidget {
             margin: const EdgeInsets.only(top: 4),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             decoration: BoxDecoration(
-              color: isStable ? const Color(0xCC18A06F) : Colors.black54,
+              color: ready ? const Color(0xCC18A06F) : Colors.black54,
               borderRadius: BorderRadius.circular(20),
             ),
             child: Text(
@@ -99,8 +100,7 @@ class CameraOverlay extends StatelessWidget {
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color:
-                            isStable ? const Color(0xFF2BFFB0) : Colors.white,
+                        color: ready ? const Color(0xFF2BFFB0) : Colors.white,
                         width: 5,
                       ),
                     ),

@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/errors/failures.dart';
+import '../../../../core/utils/image_utils.dart';
 import '../../domain/entities/document_page.dart';
 import '../../domain/entities/quadrilateral.dart';
 import '../../domain/entities/scanned_document.dart';
@@ -102,8 +103,17 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
       // No document found → clear the overlay and reset the stability streak.
       (_) {
         _stableFrames = 0;
-        if (state.detectedQuad != null || state.isStable) {
-          emit(state.copyWith(clearQuad: true, isStable: false));
+        if (state.detectedQuad != null ||
+            state.isStable ||
+            state.readiness != CaptureReadiness.noDocument) {
+          emit(
+            state.copyWith(
+              clearQuad: true,
+              isStable: false,
+              readiness: CaptureReadiness.noDocument,
+              sharpness: 0,
+            ),
+          );
         }
       },
       (quad) {
@@ -122,6 +132,29 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         }
         final stable = _stableFrames >= AppConstants.autoCaptureStableFrames;
 
+        // ── Auto-capture gates ──
+        // 1) Page size: the document must fill enough of the frame.
+        final areaRatio = quad.area / (e.width * e.height);
+        final bigEnough = areaRatio >= AppConstants.autoCaptureMinAreaRatio;
+
+        // 2) Text clarity: focus score over the page interior. Only computed once
+        //    steady + big (it's the last gate), so we don't burn cycles while the
+        //    user is still framing.
+        var sharpness = 0.0;
+        var sharp = false;
+        if (stable && bigEnough) {
+          sharpness = _documentSharpness(quad, e.luma, e.width, e.height);
+          sharp = sharpness >= AppConstants.autoCaptureMinSharpness;
+        }
+
+        final readiness = !bigEnough
+            ? CaptureReadiness.tooSmall
+            : !stable
+                ? CaptureReadiness.notSteady
+                : !sharp
+                    ? CaptureReadiness.blurry
+                    : CaptureReadiness.ready;
+
         emit(
           state.copyWith(
             status: ScannerStatus.cameraReady,
@@ -129,9 +162,44 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
             frameWidth: e.width,
             frameHeight: e.height,
             isStable: stable,
+            readiness: readiness,
+            sharpness: sharpness,
           ),
         );
       },
+    );
+  }
+
+  /// Focus score (variance of Laplacian) over the document's INTERIOR — the
+  /// bounding box inset by 10% so we measure the text, not the high-contrast
+  /// page/desk border (which would read as "sharp" even when the text is blurry).
+  double _documentSharpness(
+    Quadrilateral q,
+    Uint8List luma,
+    int width,
+    int height,
+  ) {
+    final xs = [q.topLeft.x, q.topRight.x, q.bottomRight.x, q.bottomLeft.x];
+    final ys = [q.topLeft.y, q.topRight.y, q.bottomRight.y, q.bottomLeft.y];
+    var minX = xs.first, maxX = xs.first, minY = ys.first, maxY = ys.first;
+    for (final v in xs) {
+      if (v < minX) minX = v;
+      if (v > maxX) maxX = v;
+    }
+    for (final v in ys) {
+      if (v < minY) minY = v;
+      if (v > maxY) maxY = v;
+    }
+    final dx = (maxX - minX) * 0.1;
+    final dy = (maxY - minY) * 0.1;
+    return ImageUtils.laplacianVariance(
+      luma,
+      width,
+      height,
+      (minX + dx).round(),
+      (minY + dy).round(),
+      (maxX - dx).round(),
+      (maxY - dy).round(),
     );
   }
 
