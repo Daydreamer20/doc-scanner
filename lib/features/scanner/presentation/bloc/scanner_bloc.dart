@@ -101,20 +101,19 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
 
     result.fold(
       // No document found → clear the overlay and reset the stability streak.
-      (_) {
+      // `failure.message` carries the detector diagnostic (contour count, largest
+      // area %, or an error) which we surface in the on-screen debug readout.
+      (failure) {
         _stableFrames = 0;
-        if (state.detectedQuad != null ||
-            state.isStable ||
-            state.readiness != CaptureReadiness.noDocument) {
-          emit(
-            state.copyWith(
-              clearQuad: true,
-              isStable: false,
-              readiness: CaptureReadiness.noDocument,
-              sharpness: 0,
-            ),
-          );
-        }
+        emit(
+          state.copyWith(
+            clearQuad: true,
+            isStable: false,
+            readiness: CaptureReadiness.noDocument,
+            sharpness: 0,
+            debugInfo: '${e.width}x${e.height} ${failure.message}',
+          ),
+        );
       },
       (quad) {
         // Stability: mean corner travel since last frame, normalised by frame
@@ -164,6 +163,9 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
             isStable: stable,
             readiness: readiness,
             sharpness: sharpness,
+            debugInfo: '${e.width}x${e.height} OK '
+                'a=${(areaRatio * 100).round()}% '
+                's=${sharpness.round()} ${readiness.name}',
           ),
         );
       },

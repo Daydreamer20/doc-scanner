@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../../../../core/constants/app_constants.dart';
 import '../bloc/scanner_bloc.dart';
 import '../widgets/camera_overlay.dart';
 import '../widgets/edge_overlay_painter.dart';
@@ -402,6 +403,43 @@ class _CameraPageState extends State<CameraPage> with WidgetsBindingObserver {
               );
             },
           ),
+
+          // ── TEMPORARY on-screen detection debug readout ──
+          // Confirms which build is installed (`build <tag>`) and shows the live
+          // detector result every frame: "<WxH> c=<contours> big=<largest area %>
+          // none|OK", or "ERR <msg>" if a cv call throws. Gated by a flag so it's
+          // a one-line removal once detection is dialled in.
+          if (AppConstants.showDetectionDebug)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: SafeArea(
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: BlocBuilder<ScannerBloc, ScannerState>(
+                    buildWhen: (a, b) => a.debugInfo != b.debugInfo,
+                    builder: (context, state) => Container(
+                      margin: const EdgeInsets.only(top: 92),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      color: Colors.black.withValues(alpha: 0.6),
+                      child: Text(
+                        'build ${AppConstants.buildTag}  '
+                        '${state.debugInfo ?? "(no frames yet)"}',
+                        style: const TextStyle(
+                          color: Color(0xFF6FE0B0),
+                          fontSize: 11,
+                          fontFamily: 'monospace',
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );

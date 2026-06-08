@@ -32,6 +32,7 @@ class ScannerState extends Equatable {
     this.isStable = false,
     this.readiness = CaptureReadiness.noDocument,
     this.sharpness = 0,
+    this.debugInfo,
     this.autoCapture = false,
     this.pages = const [],
     this.capturedPath,
@@ -62,6 +63,10 @@ class ScannerState extends Equatable {
   /// Latest focus score (variance of Laplacian) of the document region — exposed
   /// for tuning/diagnostics.
   final double sharpness;
+
+  /// Live detection diagnostic for the on-screen debug readout (frame size +
+  /// contour count / largest area % / error). Temporary — aids field debugging.
+  final String? debugInfo;
 
   final bool autoCapture;
 
@@ -96,6 +101,7 @@ class ScannerState extends Equatable {
     bool? isStable,
     CaptureReadiness? readiness,
     double? sharpness,
+    String? debugInfo,
     bool? autoCapture,
     List<DocumentPage>? pages,
     String? capturedPath,
@@ -116,6 +122,7 @@ class ScannerState extends Equatable {
       isStable: isStable ?? this.isStable,
       readiness: readiness ?? this.readiness,
       sharpness: sharpness ?? this.sharpness,
+      debugInfo: debugInfo ?? this.debugInfo,
       autoCapture: autoCapture ?? this.autoCapture,
       pages: pages ?? this.pages,
       capturedPath: clearCaptured ? null : (capturedPath ?? this.capturedPath),
@@ -140,6 +147,7 @@ class ScannerState extends Equatable {
         isStable,
         readiness,
         sharpness,
+        debugInfo,
         autoCapture,
         pages,
         capturedPath,

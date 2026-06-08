@@ -3,6 +3,13 @@
 class AppConstants {
   AppConstants._();
 
+  /// Short build identifier shown in the camera debug readout, so we can confirm
+  /// which APK is actually installed. Bump on each diagnostic build.
+  static const String buildTag = 'diag1';
+
+  /// Master switch for the temporary on-screen detection debug readout.
+  static const bool showDetectionDebug = true;
+
   // ── Real-time edge detection ───────────────────────────────────────
   /// Minimum gap between two processed camera frames. ~150 ms ≈ 6–7 FPS, the
   /// sweet spot where the overlay feels live but the CV work never causes jank.

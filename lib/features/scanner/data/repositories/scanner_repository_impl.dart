@@ -54,8 +54,10 @@ class ScannerRepositoryImpl implements ScannerRepository {
     required int height,
   }) async {
     try {
-      final quad = _edge.detect(luma, width, height);
-      if (quad == null) return const Left(EdgeDetectionFailure());
+      final (quad, debug) = _edge.detect(luma, width, height);
+      // The diagnostic string rides along on the failure so the camera HUD can
+      // show WHY no quad was found (contour count, largest area %, or an error).
+      if (quad == null) return Left(EdgeDetectionFailure(debug));
       return Right(quad);
     } on EdgeDetectionException catch (e) {
       return Left(EdgeDetectionFailure(e.message));

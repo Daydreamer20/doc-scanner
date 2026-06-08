@@ -14,7 +14,9 @@ import '../../domain/repositories/scanner_repository.dart'; // FileDetection typ
 /// `cv.*` symbol fails to resolve, the fix is a rename, not a redesign.
 abstract class EdgeDetectionDataSource {
   /// Detect on a live luma frame. Corners are in that frame's pixel space.
-  Quadrilateral? detect(Uint8List luma, int width, int height);
+  /// Returns the quad (or null) PLUS a short diagnostic string for the on-screen
+  /// debug readout — contour count, largest-contour area %, or an error.
+  (Quadrilateral?, String) detect(Uint8List luma, int width, int height);
 
   /// Detect on a full-resolution still on disk. Returns the corners **and** the
   /// image dimensions so callers can judge confidence by the quad's area ratio
@@ -29,14 +31,17 @@ class OpenCvEdgeDetectionDataSource implements EdgeDetectionDataSource {
   static const int _targetWidth = 480;
 
   @override
-  Quadrilateral? detect(Uint8List luma, int width, int height) {
+  (Quadrilateral?, String) detect(Uint8List luma, int width, int height) {
     cv.Mat? full;
     try {
       // Wrap the single-channel luma bytes as an OpenCV Mat (no colour copy).
       full = cv.Mat.fromList(height, width, cv.MatType.CV_8UC1, luma);
       return _detectInGray(full, width, height);
     } catch (e) {
-      throw EdgeDetectionException('OpenCV detect failed: $e');
+      // Surface the error to the on-screen readout instead of throwing — so a
+      // runtime OpenCV problem is visible, not silently "no document".
+      final msg = e.toString();
+      return (null, 'ERR ${msg.length > 48 ? msg.substring(0, 48) : msg}');
     } finally {
       full?.dispose();
     }
@@ -52,7 +57,7 @@ class OpenCvEdgeDetectionDataSource implements EdgeDetectionDataSource {
       if (gray.isEmpty) return null;
       final w = gray.cols;
       final h = gray.rows;
-      final quad = _detectInGray(gray, w, h);
+      final (quad, _) = _detectInGray(gray, w, h);
       if (quad == null) return null;
       return (corners: quad, width: w, height: h);
     } catch (e) {
@@ -65,7 +70,7 @@ class OpenCvEdgeDetectionDataSource implements EdgeDetectionDataSource {
   /// Shared pipeline: down-scale → blur → Canny → dilate → findContours → pick
   /// the largest convex quad. [full] is single-channel 8-bit; corners come back
   /// in [width]×[height] (full-input) pixel space.
-  Quadrilateral? _detectInGray(cv.Mat full, int width, int height) {
+  (Quadrilateral?, String) _detectInGray(cv.Mat full, int width, int height) {
     cv.Mat? small;
     cv.Mat? blurred;
     cv.Mat? otsu;
@@ -115,17 +120,25 @@ class OpenCvEdgeDetectionDataSource implements EdgeDetectionDataSource {
       final maxArea = frameArea * 0.97;
       Quadrilateral? best;
       var bestArea = frameArea * AppConstants.minQuadAreaRatio;
+      var largest = 0.0; // biggest contour seen (diagnostic), even if rejected
 
       for (final c in contours) {
         final area = cv.contourArea(c);
+        if (area > largest) largest = area;
         if (area <= bestArea || area > maxArea) continue;
         final pts = _quadPoints(c, scale);
         if (pts == null) continue;
         bestArea = area;
         best = Quadrilateral.fromUnordered(pts);
       }
+      final count = contours.length;
       contours.dispose();
-      return best;
+
+      final bigPct = (largest / frameArea * 100).round();
+      final debug = best != null
+          ? 'c=$count big=$bigPct% OK'
+          : 'c=$count big=$bigPct% none';
+      return (best, debug);
     } finally {
       small?.dispose();
       blurred?.dispose();
