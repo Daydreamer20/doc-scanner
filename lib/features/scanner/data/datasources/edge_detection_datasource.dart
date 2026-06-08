@@ -68,7 +68,10 @@ class OpenCvEdgeDetectionDataSource implements EdgeDetectionDataSource {
   Quadrilateral? _detectInGray(cv.Mat full, int width, int height) {
     cv.Mat? small;
     cv.Mat? blurred;
+    cv.Mat? otsu;
     cv.Mat? edges;
+    cv.Mat? kernel;
+    cv.Mat? closed;
     try {
       // Down-scale for speed; `scale` maps corners back afterwards.
       final scale = _targetWidth / width;
@@ -79,47 +82,90 @@ class OpenCvEdgeDetectionDataSource implements EdgeDetectionDataSource {
       // Blur suppresses paper texture / JPEG noise that would otherwise spawn
       // thousands of micro-contours.
       blurred = cv.gaussianBlur(small, (5, 5), 0);
-      edges = cv.canny(blurred, 50, 150);
 
-      // Dilate so a border broken by glare reconnects into one closed contour.
-      final kernel = cv.getStructuringElement(cv.MORPH_RECT, (3, 3));
-      final closed = cv.dilate(edges, kernel);
-      kernel.dispose();
+      // ADAPTIVE Canny: derive the hysteresis thresholds from the image's own
+      // Otsu level instead of fixed 50/150. This is what lets the same code cope
+      // with bright sun, dim indoor light, AND the low-contrast edge of white
+      // paper on a pale desk — exactly the case fixed thresholds were missing.
+      final (otsuLevel, otsuDst) = cv.threshold(
+        blurred,
+        0,
+        255,
+        cv.THRESH_BINARY | cv.THRESH_OTSU,
+      );
+      otsu = otsuDst;
+      final high = otsuLevel.clamp(1.0, 255.0).toDouble();
+      final low = high * 0.5;
+      edges = cv.canny(blurred, low, high);
+
+      // Morphological CLOSE bridges small breaks (glare, noise, faint segments)
+      // in the page border so it forms ONE closed contour, not fragments.
+      kernel = cv.getStructuringElement(cv.MORPH_RECT, (9, 9));
+      closed = cv.morphologyEx(edges, cv.MORPH_CLOSE, kernel);
 
       final (contours, _) = cv.findContours(
         closed,
         cv.RETR_EXTERNAL,
         cv.CHAIN_APPROX_SIMPLE,
       );
-      closed.dispose();
 
       final frameArea = (sw * sh).toDouble();
+      // Reject the whole-frame border (camera vignette/edge) masquerading as a
+      // document; keep everything from the min ratio up to near-full-frame.
+      final maxArea = frameArea * 0.97;
       Quadrilateral? best;
       var bestArea = frameArea * AppConstants.minQuadAreaRatio;
 
       for (final c in contours) {
-        final peri = cv.arcLength(c, true);
-        // epsilon = 2% of perimeter turns a noisy outline into 4 clean corners.
-        final approx = cv.approxPolyDP(c, 0.02 * peri, true);
-        if (approx.length == 4 && cv.isContourConvex(approx)) {
-          final area = cv.contourArea(approx);
-          if (area > bestArea) {
-            bestArea = area;
-            final pts = approx
-                .toList()
-                .map((p) => PointD(p.x / scale, p.y / scale))
-                .toList();
-            best = Quadrilateral.fromUnordered(pts);
-          }
-        }
-        approx.dispose();
+        final area = cv.contourArea(c);
+        if (area <= bestArea || area > maxArea) continue;
+        final pts = _quadPoints(c, scale);
+        if (pts == null) continue;
+        bestArea = area;
+        best = Quadrilateral.fromUnordered(pts);
       }
       contours.dispose();
       return best;
     } finally {
       small?.dispose();
       blurred?.dispose();
+      otsu?.dispose();
       edges?.dispose();
+      kernel?.dispose();
+      closed?.dispose();
     }
+  }
+
+  /// Reduce a candidate contour to four document corners. PREFER the true
+  /// quadrilateral — `approxPolyDP` at a few tolerances captures the real
+  /// perspective trapezoid — and FALL BACK to the minimum-area rotated rectangle
+  /// so a clearly-visible document is still detected even when its outline won't
+  /// simplify to exactly four points (curled corner, slightly broken edge).
+  /// Returns corners already mapped back to full-input pixel space, or null.
+  List<PointD>? _quadPoints(cv.VecPoint c, double scale) {
+    final peri = cv.arcLength(c, true);
+    for (final eps in const [0.02, 0.03, 0.04]) {
+      final approx = cv.approxPolyDP(c, eps * peri, true);
+      final isQuad = approx.length == 4 && cv.isContourConvex(approx);
+      if (isQuad) {
+        final pts = approx
+            .toList()
+            .map((p) => PointD(p.x / scale, p.y / scale))
+            .toList();
+        approx.dispose();
+        return pts;
+      }
+      approx.dispose();
+    }
+    // Fallback: the minimum-area rotated rectangle always yields four corners.
+    final rect = cv.minAreaRect(c);
+    final corners = rect.points;
+    final pts = corners
+        .toList()
+        .map((p) => PointD(p.x / scale, p.y / scale))
+        .toList();
+    corners.dispose();
+    rect.dispose();
+    return pts.length == 4 ? pts : null;
   }
 }
