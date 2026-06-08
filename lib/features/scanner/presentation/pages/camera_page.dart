@@ -72,7 +72,12 @@ class _CameraPageState extends State<CameraPage> with WidgetsBindingObserver {
 
     final controller = CameraController(
       back,
-      ResolutionPreset.max, // highest-res still we can get
+      // veryHigh (≈2160p), NOT max: at max the device must juggle a huge
+      // preview + YUV image-stream + capture surface simultaneously, which on
+      // many phones exceeds the Camera2 surface budget — the preview blanks
+      // while the stream still runs, and full-res stills (50–108 MP) make the
+      // pure-Dart enhance/compose isolates thrash. veryHigh keeps text crisp.
+      ResolutionPreset.veryHigh,
       enableAudio: false,
       // Pick the stream format we know how to convert per platform.
       imageFormatGroup: Platform.isAndroid
@@ -83,6 +88,14 @@ class _CameraPageState extends State<CameraPage> with WidgetsBindingObserver {
     await controller.initialize();
     // Lock orientation so the frame→preview rotation stays constant.
     await controller.lockCaptureOrientation(DeviceOrientation.portraitUp);
+    // Continuous autofocus + auto-exposure so live framing AND captures stay
+    // sharp (some devices don't default to continuous AF).
+    try {
+      await controller.setFocusMode(FocusMode.auto);
+      await controller.setExposureMode(ExposureMode.auto);
+    } catch (_) {
+      // Unsupported on some cameras — safe to ignore.
+    }
 
     if (!mounted) {
       await controller.dispose();
@@ -471,8 +484,18 @@ class _FullBleedPreview extends StatelessWidget {
   final CameraController controller;
   @override
   Widget build(BuildContext context) {
+    final value = controller.value;
     final size = MediaQuery.of(context).size;
-    var scale = size.aspectRatio * controller.value.aspectRatio;
+    final previewAspect = value.aspectRatio;
+    // Guard against a degenerate aspect ratio mid-(re)initialisation, which
+    // would otherwise scale the preview off-screen (a blank screen).
+    if (!value.isInitialized ||
+        previewAspect <= 0 ||
+        previewAspect.isNaN ||
+        size.shortestSide == 0) {
+      return Center(child: CameraPreview(controller));
+    }
+    var scale = size.aspectRatio * previewAspect;
     if (scale < 1) scale = 1 / scale;
     return Transform.scale(
       scale: scale,

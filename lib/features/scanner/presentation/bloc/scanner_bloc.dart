@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:bloc_concurrency/bloc_concurrency.dart';
+import 'package:dartz/dartz.dart';
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:stream_transform/stream_transform.dart';
@@ -421,7 +423,19 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
     Emitter<ScannerState> emit,
   ) async {
     emit(state.copyWith(status: ScannerStatus.processing, clearFailure: true));
-    final result = await _repository.composeIdScan(e.frontPath, e.backPath);
+    // Safety net: never let the compose pipeline hang the screen forever — if it
+    // overruns, surface a failure so the user can retry instead of staring at a
+    // frozen "Composing…".
+    Either<Failure, String> result;
+    try {
+      result = await _repository
+          .composeIdScan(e.frontPath, e.backPath)
+          .timeout(const Duration(seconds: 90));
+    } on TimeoutException {
+      result = const Left<Failure, String>(
+        ProcessingFailure('ID compose timed out — try again in better light.'),
+      );
+    }
     result.fold(
       (f) => emit(_fail(f)),
       (composed) {

@@ -38,11 +38,19 @@ class _IdScanPageState extends State<IdScanPage> {
       );
       final c = CameraController(
         back,
-        ResolutionPreset.max,
+        // veryHigh, not max: bounds the still size so the pure-Dart auto-crop +
+        // compose can't OOM-hang, and keeps the preview reliable.
+        ResolutionPreset.veryHigh,
         enableAudio: false,
       );
       await c.initialize();
       await c.lockCaptureOrientation(DeviceOrientation.portraitUp);
+      try {
+        await c.setFocusMode(FocusMode.auto);
+        await c.setExposureMode(ExposureMode.auto);
+      } catch (_) {
+        // Unsupported on some cameras — ignore.
+      }
       if (!mounted) {
         await c.dispose();
         return;
@@ -251,8 +259,16 @@ class _FullBleedPreview extends StatelessWidget {
   final CameraController controller;
   @override
   Widget build(BuildContext context) {
+    final value = controller.value;
     final size = MediaQuery.of(context).size;
-    var scale = size.aspectRatio * controller.value.aspectRatio;
+    final previewAspect = value.aspectRatio;
+    if (!value.isInitialized ||
+        previewAspect <= 0 ||
+        previewAspect.isNaN ||
+        size.shortestSide == 0) {
+      return Center(child: CameraPreview(controller));
+    }
+    var scale = size.aspectRatio * previewAspect;
     if (scale < 1) scale = 1 / scale;
     return Transform.scale(
       scale: scale,
