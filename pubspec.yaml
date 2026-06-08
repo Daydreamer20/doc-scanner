@@ -44,6 +44,7 @@ dependencies:
   uuid: ^4.4.2              # Stable IDs for documents & pages
   intl: ^0.19.0             # Date formatting in the gallery
   permission_handler: ^11.3.1  # Runtime camera/storage permission requests
+  gal: ^2.3.0                   # Save processed scans to the device photo gallery
 
 dev_dependencies:
   flutter_test:

@@ -12,6 +12,7 @@ import '../../domain/entities/scanned_document.dart';
 import '../../domain/repositories/scanner_repository.dart';
 import '../../domain/entities/ocr_element.dart';
 import '../datasources/edge_detection_datasource.dart';
+import '../datasources/gallery_datasource.dart';
 import '../datasources/image_processing_datasource.dart';
 import '../datasources/local_storage_datasource.dart';
 import '../datasources/ocr_datasource.dart';
@@ -28,12 +29,14 @@ class ScannerRepositoryImpl implements ScannerRepository {
     required PdfDataSource pdf,
     required OcrDataSource ocr,
     required LocalStorageDataSource storage,
+    required GalleryDataSource gallery,
     required FilePathResolver paths,
   })  : _edge = edgeDetection,
         _processing = imageProcessing,
         _pdf = pdf,
         _ocr = ocr,
         _storage = storage,
+        _gallery = gallery,
         _paths = paths;
 
   final EdgeDetectionDataSource _edge;
@@ -41,6 +44,7 @@ class ScannerRepositoryImpl implements ScannerRepository {
   final PdfDataSource _pdf;
   final OcrDataSource _ocr;
   final LocalStorageDataSource _storage;
+  final GalleryDataSource _gallery;
   final FilePathResolver _paths;
 
   @override
@@ -172,6 +176,22 @@ class ScannerRepositoryImpl implements ScannerRepository {
         );
         return Right(await _pdf.buildPdf(document, out));
       }
+    } on StorageException catch (e) {
+      return Left(StorageFailure(e.message));
+    } catch (e) {
+      return Left(StorageFailure('Unexpected: $e'));
+    }
+  }
+
+  @override
+  Future<Either<Failure, int>> saveToGallery(List<String> imagePaths) async {
+    try {
+      var saved = 0;
+      for (final path in imagePaths) {
+        await _gallery.saveImage(path);
+        saved++;
+      }
+      return Right(saved);
     } on StorageException catch (e) {
       return Left(StorageFailure(e.message));
     } catch (e) {

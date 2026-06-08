@@ -26,6 +26,7 @@ class FilterPreview extends StatelessWidget {
 
   String get _label => switch (filter) {
         FilterType.original => 'Original',
+        FilterType.auto => 'Auto',
         FilterType.grayscale => 'Gray',
         FilterType.blackAndWhite => 'B&W',
         FilterType.magicColor => 'Magic',

@@ -42,7 +42,7 @@ class _EditPageState extends State<EditPage> {
   @override
   void initState() {
     super.initState();
-    _filter = widget.pageToEdit?.filter ?? FilterType.magicColor;
+    _filter = widget.pageToEdit?.filter ?? FilterType.auto;
     _resolve();
     // Kick off background generation of the four filter previews for this still.
     final path = _imagePath;
@@ -132,11 +132,23 @@ class _EditPageState extends State<EditPage> {
                 Expanded(
                   child: (_imageSize == null || _corners == null)
                       ? const Center(child: CircularProgressIndicator())
-                      : CropEditor(
-                          imagePath: _imagePath,
-                          imageSize: _imageSize!,
-                          initialCorners: _corners!,
-                          onChanged: (q) => _corners = q,
+                      : BlocBuilder<ScannerBloc, ScannerState>(
+                          buildWhen: (a, b) =>
+                              a.filterThumbnails != b.filterThumbnails,
+                          builder: (context, state) {
+                            // Live filter preview: the main image reflects the
+                            // selected filter (raw still for Original, or while
+                            // the processed preview is still generating).
+                            final preview = _filter == FilterType.original
+                                ? _imagePath
+                                : (state.filterThumbnails[_filter] ?? _imagePath);
+                            return CropEditor(
+                              imagePath: preview,
+                              imageSize: _imageSize!,
+                              initialCorners: _corners!,
+                              onChanged: (q) => _corners = q,
+                            );
+                          },
                         ),
                 ),
 

@@ -61,6 +61,10 @@ abstract class ScannerRepository {
     bool searchable = false,
   });
 
+  /// Save the given processed page images to the device photo gallery
+  /// (user-accessible storage). Returns how many were saved.
+  Future<Either<Failure, int>> saveToGallery(List<String> imagePaths);
+
   // ── Gallery metadata persistence ──────────────────────────────────
   Future<Either<Failure, Unit>> saveDocument(ScannedDocument document);
   Future<Either<Failure, List<ScannedDocument>>> getDocuments();

@@ -197,7 +197,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
     String path,
     Quadrilateral corners,
   ) async {
-    const filter = FilterType.magicColor; // sensible hands-free default
+    const filter = FilterType.auto; // sensible hands-free default
     final warped = await _warpPerspective(
       WarpPerspectiveParams(imagePath: path, corners: corners),
     );

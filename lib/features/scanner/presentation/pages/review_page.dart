@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:printing/printing.dart';
 
+import '../../../../injection_container.dart';
+import '../../domain/usecases/save_to_gallery.dart';
 import '../bloc/scanner_bloc.dart';
 import 'edit_page.dart';
 
@@ -92,25 +94,40 @@ class ReviewPage extends StatelessWidget {
               ),
               Padding(
                 padding: const EdgeInsets.all(16),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: state.status == ScannerStatus.exporting
-                        ? null
-                        : () => _export(context),
-                    icon: state.status == ScannerStatus.exporting
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.picture_as_pdf),
-                    label: Text(
-                      state.status == ScannerStatus.exporting
-                          ? 'Building PDF…'
-                          : 'Export PDF (${pages.length} pages)',
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Save the processed page images straight to the device
+                    // photo gallery (separate from PDF export).
+                    SizedBox(
+                      width: double.infinity,
+                      child: _SaveToDeviceButton(
+                        imagePaths: [for (final p in pages) p.displayPath],
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: state.status == ScannerStatus.exporting
+                            ? null
+                            : () => _export(context),
+                        icon: state.status == ScannerStatus.exporting
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.picture_as_pdf),
+                        label: Text(
+                          state.status == ScannerStatus.exporting
+                              ? 'Building PDF…'
+                              : 'Export PDF (${pages.length} pages)',
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -176,6 +193,59 @@ class _ExportDialogState extends State<_ExportDialog> {
           child: const Text('Export'),
         ),
       ],
+    );
+  }
+}
+
+/// "Save to device" — writes each processed page image into the photo gallery
+/// via the [SaveToGallery] use case. Self-contained (its own busy state +
+/// snackbar feedback) so it doesn't add a stage to the scanner pipeline state.
+class _SaveToDeviceButton extends StatefulWidget {
+  const _SaveToDeviceButton({required this.imagePaths});
+
+  final List<String> imagePaths;
+
+  @override
+  State<_SaveToDeviceButton> createState() => _SaveToDeviceButtonState();
+}
+
+class _SaveToDeviceButtonState extends State<_SaveToDeviceButton> {
+  bool _saving = false;
+
+  Future<void> _save() async {
+    if (_saving || widget.imagePaths.isEmpty) return;
+    setState(() => _saving = true);
+    final messenger = ScaffoldMessenger.of(context);
+    final result =
+        await sl<SaveToGallery>()(SaveToGalleryParams(widget.imagePaths));
+    if (!mounted) return;
+    setState(() => _saving = false);
+    result.fold(
+      (failure) => messenger.showSnackBar(
+        SnackBar(content: Text(failure.message)),
+      ),
+      (count) => messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            count == 1 ? 'Saved 1 page to device' : 'Saved $count pages to device',
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton.icon(
+      onPressed: _saving ? null : _save,
+      icon: _saving
+          ? const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.save_alt),
+      label: Text(_saving ? 'Saving…' : 'Save to device'),
     );
   }
 }

@@ -22,3 +22,7 @@ Thumbs.db
 
 # Local scanner output (sample captures should not be committed)
 /sample_output/
+
+# Built APKs downloaded from CI + local build logs (never commit binaries/logs)
+/dist/
+*.log

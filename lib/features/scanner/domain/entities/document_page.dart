@@ -8,6 +8,10 @@ enum FilterType {
   /// Untouched (just perspective-corrected).
   original,
 
+  /// Auto-enhance: histogram stretch + gentle colour lift + sharpen. The best
+  /// general-purpose default for most documents.
+  auto,
+
   /// Rec.601 luma. Smaller files, neutral look.
   grayscale,
 

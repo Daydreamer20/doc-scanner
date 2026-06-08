@@ -50,8 +50,12 @@ class ImageProcessingDataSourceImpl implements ImageProcessingDataSource {
     }
     try {
       final dst = corners.destinationSize();
-      final dw = dst.width.round().clamp(1, 12000);
-      final dh = dst.height.round().clamp(1, 12000);
+      final natW = dst.width.round().clamp(1, 12000);
+      final natH = dst.height.round().clamp(1, 12000);
+      // Auto page-size: snap to the nearest standard paper aspect (A4 / Letter /
+      // Legal / Square) when the detected shape is close, so scans come out at
+      // clean proportions. Odd shapes (receipts, cards) keep their natural aspect.
+      final (dw, dh) = _snapToPaperSize(natW, natH);
 
       // Source order MUST match destination order: TL, TR, BR, BL.
       final srcPts = cv.VecPoint2f.fromList([
@@ -130,7 +134,8 @@ class ImageProcessingDataSourceImpl implements ImageProcessingDataSource {
         inputPath: imagePath,
         dir: dir,
         token: token,
-        width: 220, // thumbnail base width in px
+        width: 600, // preview width — used for both the carousel chip AND the
+        //              live full-image filter preview on the edit screen.
         c: AppConstants.adaptiveThresholdC,
       );
       final raw = await Isolate.run(() => _thumbnailsWorker(req));
@@ -178,35 +183,82 @@ String _enhanceWorker(_EnhanceRequest r) {
   return r.outPath;
 }
 
+/// 3×3 unsharp (sharpen) kernel reused by several filters.
+const _sharpenKernel = <int>[0, -1, 0, -1, 5, -1, 0, -1, 0];
+
 /// The single source of truth for what each filter DOES — shared by the full-res
-/// enhance worker and the thumbnail worker so a tweak to "magic colour" shows up
-/// identically in the preview chip and the final page.
+/// enhance worker and the preview worker so a tweak shows up identically in the
+/// carousel chip, the live edit preview, and the final page.
 img.Image _applyFilter(img.Image src, FilterType filter, int window, double c) {
   switch (filter) {
     case FilterType.original:
       return src;
+
+    case FilterType.auto:
+      // Auto-enhance: stretch the histogram to full range (auto-levels), gently
+      // lift brightness + saturation, then sharpen. A strong, safe default that
+      // cleans up most documents without over-processing.
+      final leveled = img.normalize(src, min: 0, max: 255);
+      final adjusted = img.adjustColor(
+        leveled,
+        brightness: 1.03,
+        saturation: 1.08,
+      );
+      return img.convolution(adjusted, filter: _sharpenKernel, div: 1, offset: 0);
+
+    case FilterType.magicColor:
+      // Punchier "document colour": brighten the background toward white, lift
+      // contrast + saturation, then unsharp. (True CLAHE lives in OpenCV's
+      // cv.createCLAHE; this stays pure-Dart so it runs in the isolate.)
+      final adjusted = img.adjustColor(
+        src,
+        contrast: 1.35,
+        brightness: 1.08,
+        saturation: 1.18,
+      );
+      return img.convolution(adjusted, filter: _sharpenKernel, div: 1, offset: 0);
+
     case FilterType.grayscale:
       return img.grayscale(src);
-    case FilterType.magicColor:
-      // Lift contrast/brightness/saturation, then unsharp via a 3×3 sharpen
-      // kernel. (True CLAHE lives in OpenCV's cv.createCLAHE; this stays
-      // pure-Dart so it runs in the isolate.)
-      var out = img.adjustColor(
-        src,
-        contrast: 1.30,
-        brightness: 1.05,
-        saturation: 1.12,
-      );
-      out = img.convolution(
-        out,
-        filter: const [0, -1, 0, -1, 5, -1, 0, -1, 0],
-        div: 1,
-        offset: 0,
-      );
-      return out;
+
     case FilterType.blackAndWhite:
-      return _adaptiveThreshold(src, window, c);
+      // Light blur first to denoise paper texture / JPEG noise, so the adaptive
+      // threshold yields clean glyphs instead of speckle.
+      final denoised = img.gaussianBlur(src, radius: 1);
+      return _adaptiveThreshold(denoised, window, c);
   }
+}
+
+/// Snap a warped page's pixel dimensions to the nearest STANDARD paper aspect
+/// (A4 / Letter / Legal / Square) when the detected shape is within ~6% — so
+/// near-rectangular documents come out at clean proportions. Anything else
+/// (receipts, ID cards, odd crops) keeps its natural aspect. Orientation-aware.
+(int, int) _snapToPaperSize(int w, int h) {
+  // Short/long ratios (<= 1), so orientation doesn't matter.
+  const standards = <double>[
+    1 / 1.41421356, // A4 / ISO 216  ≈ 0.7071
+    8.5 / 11.0, //     US Letter     ≈ 0.7727
+    8.5 / 14.0, //     US Legal      ≈ 0.6071
+    1.0, //            Square
+  ];
+  final shortSide = w < h ? w : h;
+  final longSide = w < h ? h : w;
+  if (longSide == 0) return (w, h);
+  final ratio = shortSide / longSide;
+
+  var best = ratio;
+  var bestDiff = double.infinity;
+  for (final s in standards) {
+    final d = (ratio - s).abs();
+    if (d < bestDiff) {
+      bestDiff = d;
+      best = s;
+    }
+  }
+  if (bestDiff > 0.06) return (w, h); // not close to any standard → keep natural
+
+  final newShort = (longSide * best).round().clamp(1, 12000);
+  return w < h ? (newShort, h) : (h, newShort);
 }
 
 /// Request carried into the thumbnail isolate (all fields sendable).

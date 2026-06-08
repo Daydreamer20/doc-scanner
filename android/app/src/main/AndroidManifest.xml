@@ -3,6 +3,11 @@
          permission needed: we stay in scoped app-private storage + share sheet. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- Saving scans to the device photo gallery (gal plugin). Android 10+ uses
+         scoped MediaStore with no runtime permission; only API ≤28 needs this. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <application
         android:label="doc_scanner"
