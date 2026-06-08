@@ -262,7 +262,12 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
     emit(state.copyWith(status: ScannerStatus.processing, clearFailure: true));
 
     final warped = await _warpPerspective(
-      WarpPerspectiveParams(imagePath: e.imagePath, corners: e.corners),
+      WarpPerspectiveParams(
+        imagePath: e.imagePath,
+        corners: e.corners,
+        quarterTurns: e.quarterTurns,
+        paperSize: e.paperSize,
+      ),
     );
 
     await warped.fold((f) async => emit(_fail(f)), (warpedPath) async {
@@ -277,6 +282,8 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
           corners: e.corners,
           filter: e.filter,
           order: state.pages.length,
+          quarterTurns: e.quarterTurns,
+          paperSize: e.paperSize,
         );
         emit(
           state.copyWith(
@@ -305,6 +312,8 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
       WarpPerspectiveParams(
         imagePath: page.originalImagePath,
         corners: e.corners,
+        quarterTurns: e.quarterTurns,
+        paperSize: e.paperSize,
       ),
     );
     await warped.fold((f) async => emit(_fail(f)), (warpedPath) async {
@@ -317,6 +326,8 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
           processedImagePath: processed,
           corners: e.corners,
           filter: e.filter,
+          quarterTurns: e.quarterTurns,
+          paperSize: e.paperSize,
         );
         emit(state.copyWith(status: ScannerStatus.documentReady, pages: pages));
       });

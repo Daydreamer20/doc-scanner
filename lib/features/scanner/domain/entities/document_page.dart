@@ -22,6 +22,17 @@ enum FilterType {
   magicColor,
 }
 
+/// Output paper size the perspective-corrected page is snapped to. Chosen on the
+/// edit screen. [auto] snaps to the nearest standard aspect when the crop is
+/// close (else keeps natural); [original] never snaps; the rest force that ratio.
+enum PaperSize {
+  auto,
+  original,
+  a4,
+  letter,
+  legal,
+}
+
 /// One scanned page. It tracks BOTH the raw capture and the processed output
 /// so the user can re-edit (re-crop, change filter) non-destructively.
 class DocumentPage extends Equatable {
@@ -32,6 +43,8 @@ class DocumentPage extends Equatable {
     this.corners,
     this.filter = FilterType.original,
     this.order = 0,
+    this.quarterTurns = 0,
+    this.paperSize = PaperSize.auto,
   });
 
   final String id;
@@ -50,6 +63,13 @@ class DocumentPage extends Equatable {
   /// Position within the parent document (drives reorder UI).
   final int order;
 
+  /// Clockwise 90° turns applied to the processed output (0–3). Set on the edit
+  /// screen; baked into the processed image, so it is remembered across re-edits.
+  final int quarterTurns;
+
+  /// The standard paper size the warp output is snapped to (see [PaperSize]).
+  final PaperSize paperSize;
+
   /// What the UI should actually display: processed if we have it, else raw.
   String get displayPath => processedImagePath ?? originalImagePath;
 
@@ -58,6 +78,8 @@ class DocumentPage extends Equatable {
     Quadrilateral? corners,
     FilterType? filter,
     int? order,
+    int? quarterTurns,
+    PaperSize? paperSize,
   }) {
     return DocumentPage(
       id: id,
@@ -66,6 +88,8 @@ class DocumentPage extends Equatable {
       corners: corners ?? this.corners,
       filter: filter ?? this.filter,
       order: order ?? this.order,
+      quarterTurns: quarterTurns ?? this.quarterTurns,
+      paperSize: paperSize ?? this.paperSize,
     );
   }
 
@@ -77,5 +101,7 @@ class DocumentPage extends Equatable {
         corners,
         filter,
         order,
+        quarterTurns,
+        paperSize,
       ];
 }

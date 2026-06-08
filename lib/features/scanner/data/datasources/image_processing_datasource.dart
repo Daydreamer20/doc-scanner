@@ -14,7 +14,13 @@ import '../../domain/entities/quadrilateral.dart';
 /// Perspective correction (OpenCV) + the enhancement filter pipeline (pure-Dart
 /// `image` package, run in an isolate so the UI thread never stutters).
 abstract class ImageProcessingDataSource {
-  Future<String> warp(String imagePath, Quadrilateral corners, String outPath);
+  Future<String> warp(
+    String imagePath,
+    Quadrilateral corners,
+    String outPath, {
+    int quarterTurns,
+    PaperSize paperSize,
+  });
   Future<String> enhance(String imagePath, FilterType filter, String outPath);
 
   /// Generate one small preview per [FilterType] for the carousel, written into
@@ -41,8 +47,10 @@ class ImageProcessingDataSourceImpl implements ImageProcessingDataSource {
   Future<String> warp(
     String imagePath,
     Quadrilateral corners,
-    String outPath,
-  ) async {
+    String outPath, {
+    int quarterTurns = 0,
+    PaperSize paperSize = PaperSize.auto,
+  }) async {
     final src = cv.imread(imagePath, flags: cv.IMREAD_COLOR);
     if (src.isEmpty) {
       src.dispose();
@@ -52,10 +60,10 @@ class ImageProcessingDataSourceImpl implements ImageProcessingDataSource {
       final dst = corners.destinationSize();
       final natW = dst.width.round().clamp(1, 12000);
       final natH = dst.height.round().clamp(1, 12000);
-      // Auto page-size: snap to the nearest standard paper aspect (A4 / Letter /
-      // Legal / Square) when the detected shape is close, so scans come out at
-      // clean proportions. Odd shapes (receipts, cards) keep their natural aspect.
-      final (dw, dh) = _snapToPaperSize(natW, natH);
+      // Page-size snap (chosen on the edit screen): PaperSize.auto snaps to the
+      // nearest standard aspect when close; .original keeps natural; a specific
+      // size forces that aspect ratio. Keeps scans at clean proportions.
+      final (dw, dh) = _snapToPaperSize(natW, natH, paperSize);
 
       // Source order MUST match destination order: TL, TR, BR, BL.
       final srcPts = cv.VecPoint2f.fromList([
@@ -75,11 +83,17 @@ class ImageProcessingDataSourceImpl implements ImageProcessingDataSource {
       final h = cv.getPerspectiveTransform2f(srcPts, dstPts);
       final warped = cv.warpPerspective(src, h, (dw, dh));
 
-      final ok = cv.imwrite(outPath, warped);
+      // Optional clockwise rotation chosen on the edit screen — baked into the
+      // output pixels so every consumer (PDF, OCR, gallery) sees it upright.
+      final turns = ((quarterTurns % 4) + 4) % 4;
+      final toWrite = turns == 0 ? warped : cv.rotate(warped, _rotateCode(turns));
+
+      final ok = cv.imwrite(outPath, toWrite);
 
       srcPts.dispose();
       dstPts.dispose();
       h.dispose();
+      if (!identical(toWrite, warped)) toWrite.dispose();
       warped.dispose();
 
       if (!ok) throw const ProcessingException('imwrite(warp) failed.');
@@ -170,10 +184,27 @@ class _EnhanceRequest {
 /// pipeline is isolate-safe.
 String _enhanceWorker(_EnhanceRequest r) {
   final bytes = File(r.inputPath).readAsBytesSync();
-  final decoded = img.decodeImage(bytes);
-  if (decoded == null) {
+  final decoded0 = img.decodeImage(bytes);
+  if (decoded0 == null) {
     throw const ProcessingException('decodeImage returned null.');
   }
+
+  // Cap the working resolution. The colour filters run a pure-Dart 3×3
+  // convolution (sharpen); at a full ~12 MP warp that is many seconds of work
+  // on a phone — long enough to look like a frozen "loading" screen. ~2600 px on
+  // the long edge is still ~215 DPI for A4, so text stays crisp while the filter
+  // runs several× faster.
+  const maxSide = 2600;
+  final longest = decoded0.width > decoded0.height
+      ? decoded0.width
+      : decoded0.height;
+  final decoded = longest > maxSide
+      ? img.copyResize(
+          decoded0,
+          width: decoded0.width >= decoded0.height ? maxSide : null,
+          height: decoded0.height > decoded0.width ? maxSide : null,
+        )
+      : decoded0;
 
   final filter = FilterType.values[r.filterIndex];
   final result = _applyFilter(decoded, filter, r.window, r.c);
@@ -229,36 +260,61 @@ img.Image _applyFilter(img.Image src, FilterType filter, int window, double c) {
   }
 }
 
-/// Snap a warped page's pixel dimensions to the nearest STANDARD paper aspect
-/// (A4 / Letter / Legal / Square) when the detected shape is within ~6% — so
-/// near-rectangular documents come out at clean proportions. Anything else
-/// (receipts, ID cards, odd crops) keeps its natural aspect. Orientation-aware.
-(int, int) _snapToPaperSize(int w, int h) {
-  // Short/long ratios (<= 1), so orientation doesn't matter.
-  const standards = <double>[
-    1 / 1.41421356, // A4 / ISO 216  ≈ 0.7071
-    8.5 / 11.0, //     US Letter     ≈ 0.7727
-    8.5 / 14.0, //     US Legal      ≈ 0.6071
-    1.0, //            Square
-  ];
+/// OpenCV rotate code for 1–3 clockwise quarter turns.
+int _rotateCode(int turns) => switch (turns) {
+      1 => cv.ROTATE_90_CLOCKWISE,
+      2 => cv.ROTATE_180,
+      _ => cv.ROTATE_90_COUNTERCLOCKWISE, // turns == 3
+    };
+
+/// Short/long aspect ratios (<= 1) per standard size, so orientation is handled
+/// by snapping the SHORT side to `long * ratio`.
+const _paperRatios = <PaperSize, double>{
+  PaperSize.a4: 1 / 1.41421356, //     ≈ 0.7071  (ISO 216)
+  PaperSize.letter: 8.5 / 11.0, //     ≈ 0.7727
+  PaperSize.legal: 8.5 / 14.0, //      ≈ 0.6071
+};
+
+/// Snap a warped page's pixel dimensions to a standard paper aspect:
+///   • [PaperSize.original] → keep the natural detected aspect (no snap);
+///   • [PaperSize.auto]     → snap to the nearest standard (incl. Square) ONLY
+///                            when within ~6%, else keep natural;
+///   • A4 / Letter / Legal  → force that exact aspect ratio.
+/// Orientation-aware: the long side is preserved, the short side is recomputed.
+(int, int) _snapToPaperSize(int w, int h, PaperSize size) {
+  if (size == PaperSize.original) return (w, h);
+
   final shortSide = w < h ? w : h;
   final longSide = w < h ? h : w;
   if (longSide == 0) return (w, h);
   final ratio = shortSide / longSide;
 
-  var best = ratio;
-  var bestDiff = double.infinity;
-  for (final s in standards) {
-    final d = (ratio - s).abs();
-    if (d < bestDiff) {
-      bestDiff = d;
-      best = s;
+  final double target;
+  if (size == PaperSize.auto) {
+    // Nearest of the standards (plus Square), within tolerance.
+    const standards = <double>[
+      1 / 1.41421356, // A4
+      8.5 / 11.0, //     Letter
+      8.5 / 14.0, //     Legal
+      1.0, //            Square
+    ];
+    var best = ratio;
+    var bestDiff = double.infinity;
+    for (final s in standards) {
+      final d = (ratio - s).abs();
+      if (d < bestDiff) {
+        bestDiff = d;
+        best = s;
+      }
     }
+    if (bestDiff > 0.06) return (w, h); // not close to any standard → natural
+    target = best;
+  } else {
+    target = _paperRatios[size]!; // forced aspect
   }
-  if (bestDiff > 0.06) return (w, h); // not close to any standard → keep natural
 
-  final newShort = (longSide * best).round().clamp(1, 12000);
-  return w < h ? (newShort, h) : (h, newShort);
+  final newShort = (longSide * target).round().clamp(1, 12000);
+  return w < h ? (newShort, longSide) : (longSide, newShort);
 }
 
 /// Request carried into the thumbnail isolate (all fields sendable).

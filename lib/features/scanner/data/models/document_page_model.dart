@@ -10,6 +10,8 @@ class DocumentPageModel extends DocumentPage {
     super.corners,
     super.filter,
     super.order,
+    super.quarterTurns,
+    super.paperSize,
   });
 
   factory DocumentPageModel.fromEntity(DocumentPage p) => DocumentPageModel(
@@ -19,6 +21,8 @@ class DocumentPageModel extends DocumentPage {
         corners: p.corners,
         filter: p.filter,
         order: p.order,
+        quarterTurns: p.quarterTurns,
+        paperSize: p.paperSize,
       );
 
   factory DocumentPageModel.fromJson(Map<String, dynamic> j) =>
@@ -37,6 +41,12 @@ class DocumentPageModel extends DocumentPage {
           orElse: () => FilterType.original,
         ),
         order: (j['order'] as num?)?.toInt() ?? 0,
+        // New fields default safely for documents saved before they existed.
+        quarterTurns: (j['quarterTurns'] as num?)?.toInt() ?? 0,
+        paperSize: PaperSize.values.firstWhere(
+          (s) => s.name == j['paperSize'],
+          orElse: () => PaperSize.auto,
+        ),
       );
 
   Map<String, dynamic> toJson() => {
@@ -48,5 +58,7 @@ class DocumentPageModel extends DocumentPage {
             : QuadrilateralModel.fromEntity(corners!).toJson(),
         'filter': filter.name,
         'order': order,
+        'quarterTurns': quarterTurns,
+        'paperSize': paperSize.name,
       };
 }

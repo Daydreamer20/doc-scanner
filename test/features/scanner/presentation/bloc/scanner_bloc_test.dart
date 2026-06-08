@@ -40,6 +40,7 @@ void main() {
     registerFallbackValue(_bigQuad);
     registerFallbackValue(_fallbackDoc);
     registerFallbackValue(FilterType.original);
+    registerFallbackValue(PaperSize.auto);
   });
 
   setUp(() => repo = MockScannerRepository());
@@ -60,6 +61,8 @@ void main() {
       () => repo.warpPerspective(
         imagePath: any(named: 'imagePath'),
         corners: any(named: 'corners'),
+        quarterTurns: any(named: 'quarterTurns'),
+        paperSize: any(named: 'paperSize'),
       ),
     ).thenAnswer((_) async => const Right('/warped.jpg'));
     when(

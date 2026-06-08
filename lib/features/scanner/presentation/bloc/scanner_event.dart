@@ -61,12 +61,16 @@ class CornersConfirmed extends ScannerEvent {
     required this.imagePath,
     required this.corners,
     required this.filter,
+    this.quarterTurns = 0,
+    this.paperSize = PaperSize.auto,
   });
   final String imagePath;
   final Quadrilateral corners;
   final FilterType filter;
+  final int quarterTurns;
+  final PaperSize paperSize;
   @override
-  List<Object?> get props => [imagePath, corners, filter];
+  List<Object?> get props => [imagePath, corners, filter, quarterTurns, paperSize];
 }
 
 /// Build the four filter-preview thumbnails for the still now on the edit
@@ -86,12 +90,16 @@ class PageReEdited extends ScannerEvent {
     required this.pageId,
     required this.corners,
     required this.filter,
+    this.quarterTurns = 0,
+    this.paperSize = PaperSize.auto,
   });
   final String pageId;
   final Quadrilateral corners;
   final FilterType filter;
+  final int quarterTurns;
+  final PaperSize paperSize;
   @override
-  List<Object?> get props => [pageId, corners, filter];
+  List<Object?> get props => [pageId, corners, filter, quarterTurns, paperSize];
 }
 
 /// Drag-reorder in the multi-page review screen.

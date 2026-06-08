@@ -10,9 +10,10 @@ import '../bloc/scanner_bloc.dart';
 import '../widgets/corner_handles.dart';
 import '../widgets/filter_preview.dart';
 
-/// Frozen-capture editor: confirm/adjust the crop corners, pick a filter, then
-/// commit. New capture → [CornersConfirmed] (append). Re-edit → [PageReEdited]
-/// (replace in place). The bloc warps + enhances off-thread; we pop when ready.
+/// Frozen-capture editor: confirm/adjust the crop corners, pick a filter, rotate,
+/// choose an output page size, then commit. New capture → [CornersConfirmed]
+/// (append). Re-edit → [PageReEdited] (replace in place). The bloc warps +
+/// enhances off-thread; we pop when ready.
 class EditPage extends StatefulWidget {
   const EditPage({super.key, this.pageToEdit});
 
@@ -29,8 +30,15 @@ class EditPage extends StatefulWidget {
 class _EditPageState extends State<EditPage> {
   Quadrilateral? _corners;
   late FilterType _filter;
+  late PaperSize _paperSize;
+  int _quarterTurns = 0;
   Size? _imageSize;
   bool _submitting = false;
+
+  /// Per-filter preview paths, mirrored from the bloc into local state via a
+  /// [BlocListener] so a plain `setState` (filter tap) AND thumbnail arrival both
+  /// drive the live preview — no reliance on nested BlocBuilder rebuild timing.
+  Map<FilterType, String> _thumbs = const {};
 
   /// Source still: the page's ORIGINAL capture when re-editing, else the freshly
   /// captured still parked in the bloc.
@@ -43,8 +51,11 @@ class _EditPageState extends State<EditPage> {
   void initState() {
     super.initState();
     _filter = widget.pageToEdit?.filter ?? FilterType.auto;
+    _paperSize = widget.pageToEdit?.paperSize ?? PaperSize.auto;
+    _quarterTurns = widget.pageToEdit?.quarterTurns ?? 0;
+    _thumbs = context.read<ScannerBloc>().state.filterThumbnails;
     _resolve();
-    // Kick off background generation of the four filter previews for this still.
+    // Kick off background generation of the filter previews for this still.
     final path = _imagePath;
     if (path.isNotEmpty) {
       context.read<ScannerBloc>().add(ThumbnailsRequested(path));
@@ -85,7 +96,13 @@ class _EditPageState extends State<EditPage> {
     if (page != null) {
       // Re-edit: replace the existing page in place.
       bloc.add(
-        PageReEdited(pageId: page.id, corners: corners, filter: _filter),
+        PageReEdited(
+          pageId: page.id,
+          corners: corners,
+          filter: _filter,
+          quarterTurns: _quarterTurns,
+          paperSize: _paperSize,
+        ),
       );
     } else {
       // New capture: append a page.
@@ -94,9 +111,16 @@ class _EditPageState extends State<EditPage> {
           imagePath: _imagePath,
           corners: corners,
           filter: _filter,
+          quarterTurns: _quarterTurns,
+          paperSize: _paperSize,
         ),
       );
     }
+  }
+
+  void _rotate() {
+    if (_submitting) return;
+    setState(() => _quarterTurns = (_quarterTurns + 1) % 4);
   }
 
   @override
@@ -111,20 +135,63 @@ class _EditPageState extends State<EditPage> {
           tooltip: 'Cancel',
           onPressed: () => Navigator.of(context).pop(),
         ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.rotate_right),
+            tooltip: 'Rotate 90°',
+            onPressed: _submitting ? null : _rotate,
+          ),
+          PopupMenuButton<PaperSize>(
+            icon: const Icon(Icons.aspect_ratio),
+            tooltip: 'Page size: ${_paperSizeLabel(_paperSize)}',
+            initialValue: _paperSize,
+            onSelected: _submitting
+                ? null
+                : (s) => setState(() => _paperSize = s),
+            itemBuilder: (context) => [
+              for (final s in PaperSize.values)
+                PopupMenuItem<PaperSize>(
+                  value: s,
+                  child: Row(
+                    children: [
+                      Icon(
+                        s == _paperSize
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(_paperSizeLabel(s)),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ],
       ),
-      body: BlocListener<ScannerBloc, ScannerState>(
-        // Pop when the warp+enhance finishes; surface failures inline.
-        listenWhen: (a, b) => a.status != b.status,
-        listener: (context, state) {
-          if (state.status == ScannerStatus.documentReady && _submitting) {
-            Navigator.of(context).pop();
-          } else if (state.status == ScannerStatus.failure) {
-            setState(() => _submitting = false);
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(state.failure?.message ?? 'Failed')),
-            );
-          }
-        },
+      body: MultiBlocListener(
+        listeners: [
+          // Pop when the warp+enhance finishes; surface failures inline.
+          BlocListener<ScannerBloc, ScannerState>(
+            listenWhen: (a, b) => a.status != b.status,
+            listener: (context, state) {
+              if (state.status == ScannerStatus.documentReady && _submitting) {
+                Navigator.of(context).pop();
+              } else if (state.status == ScannerStatus.failure) {
+                setState(() => _submitting = false);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(state.failure?.message ?? 'Failed')),
+                );
+              }
+            },
+          ),
+          // Mirror generated filter previews into local state for the live view.
+          BlocListener<ScannerBloc, ScannerState>(
+            listenWhen: (a, b) => a.filterThumbnails != b.filterThumbnails,
+            listener: (context, state) =>
+                setState(() => _thumbs = state.filterThumbnails),
+          ),
+        ],
         child: Stack(
           children: [
             Column(
@@ -132,50 +199,26 @@ class _EditPageState extends State<EditPage> {
                 Expanded(
                   child: (_imageSize == null || _corners == null)
                       ? const Center(child: CircularProgressIndicator())
-                      : BlocBuilder<ScannerBloc, ScannerState>(
-                          buildWhen: (a, b) =>
-                              a.filterThumbnails != b.filterThumbnails,
-                          builder: (context, state) {
-                            // Live filter preview: the main image reflects the
-                            // selected filter (raw still for Original, or while
-                            // the processed preview is still generating).
-                            final preview = _filter == FilterType.original
-                                ? _imagePath
-                                : (state.filterThumbnails[_filter] ?? _imagePath);
-                            return CropEditor(
-                              imagePath: preview,
-                              imageSize: _imageSize!,
-                              initialCorners: _corners!,
-                              onChanged: (q) => _corners = q,
-                            );
-                          },
-                        ),
+                      : _buildPreview(),
                 ),
 
                 // ── Filter carousel (live processed previews) ──
                 SizedBox(
                   height: 120,
-                  child: BlocBuilder<ScannerBloc, ScannerState>(
-                    buildWhen: (a, b) =>
-                        a.filterThumbnails != b.filterThumbnails,
-                    builder: (context, state) {
-                      return ListView(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        children: [
-                          for (final f in FilterType.values)
-                            FilterPreview(
-                              filter: f,
-                              // Real per-filter preview once generated; the raw
-                              // still is the instant fallback while it's pending.
-                              thumbnailPath:
-                                  state.filterThumbnails[f] ?? _imagePath,
-                              selected: _filter == f,
-                              onTap: () => setState(() => _filter = f),
-                            ),
-                        ],
-                      );
-                    },
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    children: [
+                      for (final f in FilterType.values)
+                        FilterPreview(
+                          filter: f,
+                          // Real per-filter preview once generated; the raw
+                          // still is the instant fallback while it's pending.
+                          thumbnailPath: _thumbs[f] ?? _imagePath,
+                          selected: _filter == f,
+                          onTap: () => setState(() => _filter = f),
+                        ),
+                    ],
                   ),
                 ),
 
@@ -223,7 +266,36 @@ class _EditPageState extends State<EditPage> {
       ),
     );
   }
+
+  /// The live crop+filter preview. The whole editor is wrapped in a [RotatedBox]
+  /// so the document appears in its chosen orientation; the crop corners stay in
+  /// the ORIGINAL image's pixel space (RotatedBox transforms pointer events), so
+  /// the rotation is applied to the OUTPUT only, at warp time.
+  Widget _buildPreview() {
+    final preview = _filter == FilterType.original
+        ? _imagePath
+        : (_thumbs[_filter] ?? _imagePath);
+    return RotatedBox(
+      quarterTurns: _quarterTurns,
+      child: CropEditor(
+        // Key on the preview path so switching filters reliably swaps the image.
+        key: ValueKey(preview),
+        imagePath: preview,
+        imageSize: _imageSize!,
+        initialCorners: _corners!,
+        onChanged: (q) => _corners = q,
+      ),
+    );
+  }
 }
+
+String _paperSizeLabel(PaperSize s) => switch (s) {
+      PaperSize.auto => 'Auto',
+      PaperSize.original => 'Original',
+      PaperSize.a4 => 'A4',
+      PaperSize.letter => 'Letter',
+      PaperSize.legal => 'Legal',
+    };
 
 /// Resolve a file image's intrinsic pixel size without decoding it ourselves.
 Future<Size> _imageDimensions(String path) async {

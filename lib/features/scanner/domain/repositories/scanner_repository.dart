@@ -32,10 +32,13 @@ abstract class ScannerRepository {
   Future<Either<Failure, FileDetection>> detectEdgesInFile(String imagePath);
 
   /// Apply a homography from [corners] to a fronto-parallel rectangle and write
-  /// the de-skewed crop to disk. Returns the new file path.
+  /// the de-skewed crop to disk. The output is snapped to [paperSize] and rotated
+  /// by [quarterTurns] (clockwise 90° steps). Returns the new file path.
   Future<Either<Failure, String>> warpPerspective({
     required String imagePath,
     required Quadrilateral corners,
+    int quarterTurns = 0,
+    PaperSize paperSize = PaperSize.auto,
   });
 
   /// Run the enhancement [filter] on [imagePath] and write the result. Returns

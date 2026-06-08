@@ -12,3 +12,8 @@ GeneratedPluginRegistrant.java
 key.properties
 **/*.keystore
 **/*.jks
+# EXCEPTION: this project commits a DEV-only signing key on purpose, so every CI
+# build is signed with the SAME key and new APKs install cleanly over old ones.
+# This is NOT a production/Play key — never commit a real release keystore.
+!key.properties
+!app/dev-keystore.jks

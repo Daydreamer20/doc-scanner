@@ -32,12 +32,16 @@ void main() {
         ),
         filter: FilterType.blackAndWhite,
         order: 2,
+        quarterTurns: 3,
+        paperSize: PaperSize.letter,
       );
       final back = DocumentPageModel.fromJson(page.toJson());
       expect(back.id, 'p1');
       expect(back.processedImagePath, '/p.jpg');
       expect(back.filter, FilterType.blackAndWhite);
       expect(back.order, 2);
+      expect(back.quarterTurns, 3);
+      expect(back.paperSize, PaperSize.letter);
       // Compare corner values (not object identity): the deserialized corners
       // are a QuadrilateralModel, and Equatable's runtimeType check makes that
       // != a base Quadrilateral even with identical points.
@@ -59,6 +63,9 @@ void main() {
       expect(back.processedImagePath, isNull);
       expect(back.corners, isNull);
       expect(back.filter, FilterType.original); // defaulted, not a crash
+      // Fields absent from old documents default safely.
+      expect(back.quarterTurns, 0);
+      expect(back.paperSize, PaperSize.auto);
     });
   });
 

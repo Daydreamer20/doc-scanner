@@ -83,10 +83,18 @@ class ScannerRepositoryImpl implements ScannerRepository {
   Future<Either<Failure, String>> warpPerspective({
     required String imagePath,
     required Quadrilateral corners,
+    int quarterTurns = 0,
+    PaperSize paperSize = PaperSize.auto,
   }) async {
     try {
       final out = await _paths.newPagePath();
-      final path = await _processing.warp(imagePath, corners, out);
+      final path = await _processing.warp(
+        imagePath,
+        corners,
+        out,
+        quarterTurns: quarterTurns,
+        paperSize: paperSize,
+      );
       return Right(path);
     } on ProcessingException catch (e) {
       return Left(ProcessingFailure(e.message));
