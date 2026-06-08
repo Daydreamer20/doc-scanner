@@ -73,7 +73,6 @@ class OpenCvEdgeDetectionDataSource implements EdgeDetectionDataSource {
   (Quadrilateral?, String) _detectInGray(cv.Mat full, int width, int height) {
     cv.Mat? small;
     cv.Mat? blurred;
-    cv.Mat? otsu;
     cv.Mat? edges;
     cv.Mat? kernel;
     cv.Mat? closed;
@@ -88,24 +87,18 @@ class OpenCvEdgeDetectionDataSource implements EdgeDetectionDataSource {
       // thousands of micro-contours.
       blurred = cv.gaussianBlur(small, (5, 5), 0);
 
-      // ADAPTIVE Canny: derive the hysteresis thresholds from the image's own
-      // Otsu level instead of fixed 50/150. This is what lets the same code cope
-      // with bright sun, dim indoor light, AND the low-contrast edge of white
-      // paper on a pale desk — exactly the case fixed thresholds were missing.
-      final (otsuLevel, otsuDst) = cv.threshold(
-        blurred,
-        0,
-        255,
-        cv.THRESH_BINARY | cv.THRESH_OTSU,
-      );
-      otsu = otsuDst;
-      final high = otsuLevel.clamp(1.0, 255.0).toDouble();
-      final low = high * 0.5;
-      edges = cv.canny(blurred, low, high);
+      // Moderate Canny reliably catches the document's high-contrast INTERNAL
+      // detail (text, rules, the seal). We deliberately DON'T rely on the page's
+      // own border — white paper on a pale desk is too low-contrast to detect,
+      // which is exactly why the old edge-only approach found nothing.
+      edges = cv.canny(blurred, 40, 120);
 
-      // Morphological CLOSE bridges small breaks (glare, noise, faint segments)
-      // in the page border so it forms ONE closed contour, not fragments.
-      kernel = cv.getStructuringElement(cv.MORPH_RECT, (9, 9));
+      // HEAVY morphological CLOSE fuses those many internal fragments into ONE
+      // solid region whose OUTER contour traces the document. The kernel scales
+      // with the working width so it bridges the gaps between text lines/blocks
+      // (this is what turns "14 tiny text crumbs" into one page-sized contour).
+      final k = (sw / 16).round().clamp(9, 60);
+      kernel = cv.getStructuringElement(cv.MORPH_RECT, (k, k));
       closed = cv.morphologyEx(edges, cv.MORPH_CLOSE, kernel);
 
       final (contours, _) = cv.findContours(
@@ -142,7 +135,6 @@ class OpenCvEdgeDetectionDataSource implements EdgeDetectionDataSource {
     } finally {
       small?.dispose();
       blurred?.dispose();
-      otsu?.dispose();
       edges?.dispose();
       kernel?.dispose();
       closed?.dispose();
