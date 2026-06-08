@@ -1,0 +1,6 @@
+$fso = New-Object -ComObject Scripting.FileSystemObject
+$sdk = $fso.GetFolder("$env:LOCALAPPDATA\Android\Sdk").ShortPath
+$env:ANDROID_SDK_ROOT = $sdk      # <-- the missing piece (was D:\android\sdk)
+$env:ANDROID_HOME     = $sdk
+$env:ANDROID_AVD_HOME = $fso.GetFolder("$env:USERPROFILE\.android\avd").ShortPath
+Start-Process "$sdk\emulator\emulator.exe" -ArgumentList '-avd','Pixel_7_API_35'
