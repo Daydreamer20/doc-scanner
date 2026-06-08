@@ -7,6 +7,7 @@ import '../../../../core/errors/failures.dart';
 import '../../../../core/utils/app_logger.dart';
 import '../../../../core/utils/file_path_resolver.dart';
 import '../../domain/entities/document_page.dart';
+import '../../domain/entities/export_options.dart';
 import '../../domain/entities/quadrilateral.dart';
 import '../../domain/entities/scanned_document.dart';
 import '../../domain/repositories/scanner_repository.dart';
@@ -17,6 +18,7 @@ import '../datasources/image_processing_datasource.dart';
 import '../datasources/local_storage_datasource.dart';
 import '../datasources/ocr_datasource.dart';
 import '../datasources/pdf_datasource.dart';
+import '../datasources/word_datasource.dart';
 import '../models/scanned_document_model.dart';
 
 /// THE BOUNDARY. Each method is wrapped in try/catch that converts low-level
@@ -30,6 +32,7 @@ class ScannerRepositoryImpl implements ScannerRepository {
     required OcrDataSource ocr,
     required LocalStorageDataSource storage,
     required GalleryDataSource gallery,
+    required WordDataSource word,
     required FilePathResolver paths,
   })  : _edge = edgeDetection,
         _processing = imageProcessing,
@@ -37,6 +40,7 @@ class ScannerRepositoryImpl implements ScannerRepository {
         _ocr = ocr,
         _storage = storage,
         _gallery = gallery,
+        _word = word,
         _paths = paths;
 
   final EdgeDetectionDataSource _edge;
@@ -45,6 +49,7 @@ class ScannerRepositoryImpl implements ScannerRepository {
   final OcrDataSource _ocr;
   final LocalStorageDataSource _storage;
   final GalleryDataSource _gallery;
+  final WordDataSource _word;
   final FilePathResolver _paths;
 
   @override
@@ -190,6 +195,106 @@ class ScannerRepositoryImpl implements ScannerRepository {
       return Left(StorageFailure(e.message));
     } catch (e) {
       return Left(StorageFailure('Unexpected: $e'));
+    }
+  }
+
+  @override
+  Future<Either<Failure, List<String>>> exportImages(
+    ScannedDocument document, {
+    ExportQuality quality = ExportQuality.regular,
+  }) async {
+    try {
+      final paths = <String>[];
+      var i = 1;
+      for (final page in document.orderedPages) {
+        final out = await _paths.newExportPath(
+          document.title,
+          'jpg',
+          suffix: 'p$i',
+        );
+        paths.add(
+          await _processing.prepareForExport(
+            page.displayPath,
+            quality.maxDimension,
+            quality.jpegQuality,
+            out,
+          ),
+        );
+        i++;
+      }
+      if (paths.isEmpty) return const Left(StorageFailure('No pages to export.'));
+      return Right(paths);
+    } on ProcessingException catch (e) {
+      return Left(ProcessingFailure(e.message));
+    } catch (e) {
+      return Left(StorageFailure('Unexpected: $e'));
+    }
+  }
+
+  @override
+  Future<Either<Failure, String>> exportWord(
+    ScannedDocument document, {
+    ExportQuality quality = ExportQuality.regular,
+  }) async {
+    try {
+      // Downscale each page to a temp JPG at the chosen quality, then embed.
+      final embedded = <String>[];
+      for (final page in document.orderedPages) {
+        final tmp = await _paths.newTempPath('jpg');
+        embedded.add(
+          await _processing.prepareForExport(
+            page.displayPath,
+            quality.maxDimension,
+            quality.jpegQuality,
+            tmp,
+          ),
+        );
+      }
+      final out = await _paths.newExportPath(document.title, 'docx');
+      return Right(await _word.buildDocx(embedded, out));
+    } on ProcessingException catch (e) {
+      return Left(ProcessingFailure(e.message));
+    } on StorageException catch (e) {
+      return Left(StorageFailure(e.message));
+    } catch (e) {
+      return Left(StorageFailure('Unexpected: $e'));
+    }
+  }
+
+  @override
+  Future<Either<Failure, String>> composeIdScan(
+    String frontPath,
+    String backPath,
+  ) async {
+    try {
+      final cropped = <String>[];
+      for (final src in [frontPath, backPath]) {
+        // Auto-crop: detect → warp (keep the card's natural aspect, don't snap
+        // to a paper size); fall back to the raw still if no card is detected.
+        var toEnhance = src;
+        final detection = _edge.detectInFile(src);
+        if (detection != null) {
+          final warpOut = await _paths.newPagePath();
+          toEnhance = await _processing.warp(
+            src,
+            detection.corners,
+            warpOut,
+            paperSize: PaperSize.original,
+          );
+        }
+        final enhanceOut = await _paths.newPagePath();
+        cropped.add(
+          await _processing.enhance(toEnhance, FilterType.auto, enhanceOut),
+        );
+      }
+      final composedOut = await _paths.newPagePath();
+      return Right(await _processing.composeVertical(cropped, composedOut));
+    } on EdgeDetectionException catch (e) {
+      return Left(EdgeDetectionFailure(e.message));
+    } on ProcessingException catch (e) {
+      return Left(ProcessingFailure(e.message));
+    } catch (e) {
+      return Left(ProcessingFailure('Unexpected: $e'));
     }
   }
 

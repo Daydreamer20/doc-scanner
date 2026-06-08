@@ -4,6 +4,7 @@ import 'package:dartz/dartz.dart';
 
 import '../../../../core/errors/failures.dart';
 import '../entities/document_page.dart';
+import '../entities/export_options.dart';
 import '../entities/quadrilateral.dart';
 import '../entities/scanned_document.dart';
 
@@ -63,6 +64,28 @@ abstract class ScannerRepository {
     ScannedDocument document, {
     bool searchable = false,
   });
+
+  /// Export each page as a JPG image at the given [quality]. Returns the ordered
+  /// file paths (one per page) for sharing/saving.
+  Future<Either<Failure, List<String>>> exportImages(
+    ScannedDocument document, {
+    ExportQuality quality = ExportQuality.regular,
+  });
+
+  /// Assemble the pages into a Word (.docx) document at the given [quality].
+  /// Returns its path.
+  Future<Either<Failure, String>> exportWord(
+    ScannedDocument document, {
+    ExportQuality quality = ExportQuality.regular,
+  });
+
+  /// Build a single "ID card" page from a [frontPath] and [backPath] still:
+  /// auto-crop + enhance each, then stack them on one white page. Returns the
+  /// composed page image path.
+  Future<Either<Failure, String>> composeIdScan(
+    String frontPath,
+    String backPath,
+  );
 
   /// Save the given processed page images to the device photo gallery
   /// (user-accessible storage). Returns how many were saved.

@@ -2,13 +2,16 @@ import 'package:bloc_test/bloc_test.dart';
 import 'package:dartz/dartz.dart';
 import 'package:doc_scanner/core/errors/failures.dart';
 import 'package:doc_scanner/features/scanner/domain/entities/document_page.dart';
+import 'package:doc_scanner/features/scanner/domain/entities/export_options.dart';
 import 'package:doc_scanner/features/scanner/domain/entities/quadrilateral.dart';
 import 'package:doc_scanner/features/scanner/domain/entities/scanned_document.dart';
 import 'package:doc_scanner/features/scanner/domain/repositories/scanner_repository.dart';
 import 'package:doc_scanner/features/scanner/domain/usecases/detect_edges.dart';
 import 'package:doc_scanner/features/scanner/domain/usecases/detect_edges_in_file.dart';
 import 'package:doc_scanner/features/scanner/domain/usecases/enhance_image.dart';
+import 'package:doc_scanner/features/scanner/domain/usecases/export_images.dart';
 import 'package:doc_scanner/features/scanner/domain/usecases/export_pdf.dart';
+import 'package:doc_scanner/features/scanner/domain/usecases/export_word.dart';
 import 'package:doc_scanner/features/scanner/domain/usecases/generate_thumbnails.dart';
 import 'package:doc_scanner/features/scanner/domain/usecases/warp_perspective.dart';
 import 'package:doc_scanner/features/scanner/presentation/bloc/scanner_bloc.dart';
@@ -41,6 +44,7 @@ void main() {
     registerFallbackValue(_fallbackDoc);
     registerFallbackValue(FilterType.original);
     registerFallbackValue(PaperSize.auto);
+    registerFallbackValue(ExportQuality.regular);
   });
 
   setUp(() => repo = MockScannerRepository());
@@ -52,6 +56,8 @@ void main() {
         warpPerspective: WarpPerspective(repo),
         enhanceImage: EnhanceImage(repo),
         exportPdf: ExportPdf(repo),
+        exportImages: ExportImages(repo),
+        exportWord: ExportWord(repo),
         generateThumbnails: GenerateThumbnails(repo),
         repository: repo,
       );
@@ -192,11 +198,65 @@ void main() {
       ),
       isA<ScannerState>()
           .having((s) => s.status, 'status', ScannerStatus.documentReady)
-          .having((s) => s.exportedPdfPath, 'pdf path', '/out.pdf'),
+          .having((s) => s.exportedFiles, 'files', ['/out.pdf']),
     ],
     verify: (_) {
       verify(() => repo.exportPdf(any(), searchable: true)).called(1);
     },
+  );
+
+  blocTest<ScannerBloc, ScannerState>(
+    'ExportRequested(image) → exporting then exportedFiles + image format',
+    setUp: () {
+      when(
+        () => repo.saveDocument(any()),
+      ).thenAnswer((_) async => const Right<Failure, Unit>(unit));
+      when(
+        () => repo.exportImages(any(), quality: any(named: 'quality')),
+      ).thenAnswer((_) async => const Right(['/p1.jpg', '/p2.jpg']));
+    },
+    build: buildBloc,
+    seed: () => const ScannerState(
+      status: ScannerStatus.documentReady,
+      pages: [DocumentPage(id: 'p1', originalImagePath: '/a.jpg', order: 0)],
+    ),
+    act: (b) => b.add(const ExportRequested('Doc', format: ExportFormat.image)),
+    expect: () => [
+      isA<ScannerState>().having(
+        (s) => s.status,
+        'status',
+        ScannerStatus.exporting,
+      ),
+      isA<ScannerState>()
+          .having((s) => s.exportedFiles, 'files', ['/p1.jpg', '/p2.jpg'])
+          .having((s) => s.exportedFormat, 'format', ExportFormat.image),
+    ],
+  );
+
+  blocTest<ScannerBloc, ScannerState>(
+    'IdScanCaptured → processing then documentReady with a composed page',
+    setUp: () {
+      when(
+        () => repo.composeIdScan(any(), any()),
+      ).thenAnswer((_) async => const Right('/id.jpg'));
+    },
+    build: buildBloc,
+    act: (b) => b.add(const IdScanCaptured('/front.jpg', '/back.jpg')),
+    expect: () => [
+      isA<ScannerState>().having(
+        (s) => s.status,
+        'status',
+        ScannerStatus.processing,
+      ),
+      isA<ScannerState>()
+          .having((s) => s.status, 'status', ScannerStatus.documentReady)
+          .having((s) => s.pages.length, 'page count', 1)
+          .having(
+            (s) => s.pages.first.processedImagePath,
+            'composed',
+            '/id.jpg',
+          ),
+    ],
   );
 
   blocTest<ScannerBloc, ScannerState>(

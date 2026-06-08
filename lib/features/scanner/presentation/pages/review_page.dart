@@ -3,8 +3,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:printing/printing.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../../../injection_container.dart';
+import '../../domain/entities/export_options.dart';
 import '../../domain/usecases/save_to_gallery.dart';
 import '../bloc/scanner_bloc.dart';
 import 'edit_page.dart';
@@ -15,13 +17,24 @@ class ReviewPage extends StatelessWidget {
   const ReviewPage({super.key});
 
   Future<void> _export(BuildContext context) async {
-    final result = await showDialog<({String title, bool searchable})>(
+    final result = await showDialog<
+        ({
+          String title,
+          ExportFormat format,
+          ExportQuality quality,
+          bool searchable,
+        })>(
       context: context,
       builder: (_) => const _ExportDialog(),
     );
     if (result == null || !context.mounted) return;
     context.read<ScannerBloc>().add(
-          ExportRequested(result.title, searchable: result.searchable),
+          ExportRequested(
+            result.title,
+            format: result.format,
+            quality: result.quality,
+            searchable: result.searchable,
+          ),
         );
   }
 
@@ -30,16 +43,24 @@ class ReviewPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Review')),
       body: BlocConsumer<ScannerBloc, ScannerState>(
-        // When the PDF is ready, open the OS share sheet (scoped-storage safe —
-        // we never write to public Downloads ourselves).
-        listenWhen: (a, b) => a.exportedPdfPath != b.exportedPdfPath,
+        // When an export is ready, open the OS share sheet (scoped-storage safe —
+        // we never write to public Downloads ourselves). PDF uses Printing's
+        // preview; Image/Word go through the generic file share sheet.
+        listenWhen: (a, b) => a.exportedFiles != b.exportedFiles,
         listener: (context, state) async {
-          final path = state.exportedPdfPath;
-          if (path == null) return;
-          await Printing.sharePdf(
-            bytes: await File(path).readAsBytes(),
-            filename: path.split(Platform.pathSeparator).last,
-          );
+          final files = state.exportedFiles;
+          if (files.isEmpty) return;
+          if (state.exportedFormat == ExportFormat.pdf) {
+            await Printing.sharePdf(
+              bytes: await File(files.first).readAsBytes(),
+              filename: files.first.split(Platform.pathSeparator).last,
+            );
+          } else {
+            await Share.shareXFiles(
+              [for (final f in files) XFile(f)],
+              subject: 'Scanned document',
+            );
+          }
         },
         builder: (context, state) {
           final pages = state.pages;
@@ -119,11 +140,11 @@ class ReviewPage extends StatelessWidget {
                                 child:
                                     CircularProgressIndicator(strokeWidth: 2),
                               )
-                            : const Icon(Icons.picture_as_pdf),
+                            : const Icon(Icons.ios_share),
                         label: Text(
                           state.status == ScannerStatus.exporting
-                              ? 'Building PDF…'
-                              : 'Export PDF (${pages.length} pages)',
+                              ? 'Exporting…'
+                              : 'Export / Share (${pages.length} pages)',
                         ),
                       ),
                     ),
@@ -146,6 +167,8 @@ class _ExportDialog extends StatefulWidget {
 
 class _ExportDialogState extends State<_ExportDialog> {
   final _controller = TextEditingController(text: 'Scan');
+  ExportFormat _format = ExportFormat.pdf;
+  ExportQuality _quality = ExportQuality.regular;
   bool _searchable =
       true; // on by default — searchable PDFs are the better default
 
@@ -158,27 +181,60 @@ class _ExportDialogState extends State<_ExportDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Export PDF'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _controller,
-            autofocus: true,
-            decoration: const InputDecoration(
-              labelText: 'Title',
-              hintText: 'e.g. Invoice March',
+      title: const Text('Export / Share'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Title',
+                hintText: 'e.g. Invoice March',
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Searchable (OCR)'),
-            subtitle: const Text('Recognize text so the PDF is searchable'),
-            value: _searchable,
-            onChanged: (v) => setState(() => _searchable = v),
-          ),
-        ],
+            const SizedBox(height: 16),
+            const Align(alignment: Alignment.centerLeft, child: Text('Format')),
+            const SizedBox(height: 6),
+            SegmentedButton<ExportFormat>(
+              segments: [
+                for (final f in ExportFormat.values)
+                  ButtonSegment(value: f, label: Text(f.label)),
+              ],
+              selected: {_format},
+              showSelectedIcon: false,
+              onSelectionChanged: (s) => setState(() => _format = s.first),
+            ),
+            const SizedBox(height: 12),
+            // PDF → searchable toggle; Image/Word → output-quality presets.
+            if (_format == ExportFormat.pdf)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Searchable (OCR)'),
+                subtitle: const Text('Recognize text so the PDF is searchable'),
+                value: _searchable,
+                onChanged: (v) => setState(() => _searchable = v),
+              )
+            else ...[
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Text('Quality'),
+              ),
+              const SizedBox(height: 6),
+              SegmentedButton<ExportQuality>(
+                segments: [
+                  for (final q in ExportQuality.values)
+                    ButtonSegment(value: q, label: Text(q.label)),
+                ],
+                selected: {_quality},
+                showSelectedIcon: false,
+                onSelectionChanged: (s) => setState(() => _quality = s.first),
+              ),
+            ],
+          ],
+        ),
       ),
       actions: [
         TextButton(
@@ -188,6 +244,8 @@ class _ExportDialogState extends State<_ExportDialog> {
         FilledButton(
           onPressed: () => Navigator.pop(context, (
             title: _controller.text.trim(),
+            format: _format,
+            quality: _quality,
             searchable: _searchable,
           )),
           child: const Text('Export'),

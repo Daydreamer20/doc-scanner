@@ -12,6 +12,7 @@ import '../widgets/camera_overlay.dart';
 import '../widgets/edge_overlay_painter.dart';
 import '../../data/datasources/camera_frame_converter.dart';
 import 'edit_page.dart';
+import 'id_scan_page.dart';
 import 'review_page.dart';
 
 /// Live scanning screen. Owns the [CameraController] + its lifecycle; the bloc
@@ -280,6 +281,22 @@ class _CameraPageState extends State<CameraPage> with WidgetsBindingObserver {
     }
   }
 
+  /// Launch the dedicated ID-card flow. We fully release our camera first so the
+  /// ID page can open its own controller (only one can be active), then restore
+  /// the live scanner on return.
+  Future<void> _openIdMode() async {
+    if (_isCapturing) return;
+    await _stopStream();
+    await _controller?.dispose();
+    _controller = null;
+    if (mounted) setState(() {});
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const IdScanPage()),
+    );
+    if (mounted) await _initCamera();
+  }
+
   /// The coach-mark message for the current auto-capture readiness — tells the
   /// user exactly what's holding capture back (size, steadiness, or focus).
   String _coachText(ScannerState s) => switch (s.readiness) {
@@ -400,6 +417,7 @@ class _CameraPageState extends State<CameraPage> with WidgetsBindingObserver {
                 onOpenReview: () => Navigator.of(
                   context,
                 ).push(MaterialPageRoute(builder: (_) => const ReviewPage())),
+                onIdScan: _openIdMode,
               );
             },
           ),

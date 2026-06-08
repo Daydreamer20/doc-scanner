@@ -38,7 +38,8 @@ class ScannerState extends Equatable {
     this.capturedPath,
     this.initialQuad,
     this.filterThumbnails = const {},
-    this.exportedPdfPath,
+    this.exportedFiles = const [],
+    this.exportedFormat,
     this.failure,
   });
 
@@ -85,8 +86,12 @@ class ScannerState extends Equatable {
   /// background generation finishes).
   final Map<FilterType, String> filterThumbnails;
 
-  /// Set once [ExportRequested] succeeds — the page opens the share sheet.
-  final String? exportedPdfPath;
+  /// Set once an export succeeds — the review page opens the share sheet. For
+  /// PDF/Word this is a single file; for Image it is one JPG per page.
+  final List<String> exportedFiles;
+
+  /// Which format [exportedFiles] are — picks the right share path.
+  final ExportFormat? exportedFormat;
 
   final Failure? failure;
 
@@ -109,7 +114,8 @@ class ScannerState extends Equatable {
     Quadrilateral? initialQuad,
     bool clearInitialQuad = false,
     Map<FilterType, String>? filterThumbnails,
-    String? exportedPdfPath,
+    List<String>? exportedFiles,
+    ExportFormat? exportedFormat,
     Failure? failure,
     bool clearFailure = false,
   }) {
@@ -133,7 +139,8 @@ class ScannerState extends Equatable {
       filterThumbnails: clearCaptured
           ? const {}
           : (filterThumbnails ?? this.filterThumbnails),
-      exportedPdfPath: exportedPdfPath ?? this.exportedPdfPath,
+      exportedFiles: exportedFiles ?? this.exportedFiles,
+      exportedFormat: exportedFormat ?? this.exportedFormat,
       failure: clearFailure ? null : (failure ?? this.failure),
     );
   }
@@ -153,7 +160,8 @@ class ScannerState extends Equatable {
         capturedPath,
         initialQuad,
         filterThumbnails,
-        exportedPdfPath,
+        exportedFiles,
+        exportedFormat,
         failure,
       ];
 }

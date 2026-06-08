@@ -30,6 +30,21 @@ abstract class ImageProcessingDataSource {
     String imagePath,
     String dir,
   );
+
+  /// Re-encode [imagePath] for export: downscale so the longest edge is at most
+  /// [maxDimension], then JPEG-encode at [jpegQuality]. Powers the Image/Word
+  /// export quality presets. Runs in an isolate.
+  Future<String> prepareForExport(
+    String imagePath,
+    int maxDimension,
+    int jpegQuality,
+    String outPath,
+  );
+
+  /// Stack [imagePaths] vertically (each scaled to a common width) on a white
+  /// page and write a single JPG — used to place an ID card's front + back on
+  /// one page. Runs in an isolate.
+  Future<String> composeVertical(List<String> imagePaths, String outPath);
 }
 
 class ImageProcessingDataSourceImpl implements ImageProcessingDataSource {
@@ -159,6 +174,117 @@ class ImageProcessingDataSourceImpl implements ImageProcessingDataSource {
       throw ProcessingException('Thumbnail generation failed: $e');
     }
   }
+
+  @override
+  Future<String> prepareForExport(
+    String imagePath,
+    int maxDimension,
+    int jpegQuality,
+    String outPath,
+  ) async {
+    try {
+      final req = _ExportPrepRequest(
+        inputPath: imagePath,
+        outPath: outPath,
+        maxDimension: maxDimension,
+        jpegQuality: jpegQuality,
+      );
+      return await Isolate.run(() => _exportPrepWorker(req));
+    } catch (e) {
+      throw ProcessingException('Export prepare failed: $e');
+    }
+  }
+
+  @override
+  Future<String> composeVertical(
+    List<String> imagePaths,
+    String outPath,
+  ) async {
+    try {
+      final req = _ComposeRequest(inputPaths: imagePaths, outPath: outPath);
+      return await Isolate.run(() => _composeWorker(req));
+    } catch (e) {
+      throw ProcessingException('Compose failed: $e');
+    }
+  }
+}
+
+/// Plain data for the compose isolate.
+class _ComposeRequest {
+  const _ComposeRequest({required this.inputPaths, required this.outPath});
+  final List<String> inputPaths;
+  final String outPath;
+}
+
+/// TOP-LEVEL isolate entrypoint: stack images vertically, centred, on a white
+/// A4-portrait-width canvas with even margins. Returns the output path.
+String _composeWorker(_ComposeRequest r) {
+  const canvasWidth = 1654; // ~A4 width @ 200 DPI
+  const margin = 48;
+  const contentWidth = canvasWidth - margin * 2;
+
+  final scaled = <img.Image>[];
+  for (final p in r.inputPaths) {
+    final decoded = img.decodeImage(File(p).readAsBytesSync());
+    if (decoded != null) {
+      scaled.add(img.copyResize(decoded, width: contentWidth));
+    }
+  }
+  if (scaled.isEmpty) {
+    throw const ProcessingException('No images to compose.');
+  }
+
+  var totalHeight = margin;
+  for (final s in scaled) {
+    totalHeight += s.height + margin;
+  }
+
+  final canvas = img.Image(width: canvasWidth, height: totalHeight);
+  img.fill(canvas, color: img.ColorRgb8(255, 255, 255));
+
+  var y = margin;
+  for (final s in scaled) {
+    img.compositeImage(canvas, s, dstX: margin, dstY: y);
+    y += s.height + margin;
+  }
+
+  File(r.outPath).writeAsBytesSync(
+    img.encodeJpg(canvas, quality: AppConstants.exportJpegQuality),
+  );
+  return r.outPath;
+}
+
+/// Plain data for the export-prep isolate.
+class _ExportPrepRequest {
+  const _ExportPrepRequest({
+    required this.inputPath,
+    required this.outPath,
+    required this.maxDimension,
+    required this.jpegQuality,
+  });
+  final String inputPath;
+  final String outPath;
+  final int maxDimension;
+  final int jpegQuality;
+}
+
+/// TOP-LEVEL isolate entrypoint: downscale to the longest-edge cap, JPEG-encode.
+String _exportPrepWorker(_ExportPrepRequest r) {
+  final decoded = img.decodeImage(File(r.inputPath).readAsBytesSync());
+  if (decoded == null) {
+    throw const ProcessingException('decodeImage returned null.');
+  }
+  final longest =
+      decoded.width > decoded.height ? decoded.width : decoded.height;
+  final out = longest > r.maxDimension
+      ? img.copyResize(
+          decoded,
+          width: decoded.width >= decoded.height ? r.maxDimension : null,
+          height: decoded.height > decoded.width ? r.maxDimension : null,
+        )
+      : decoded;
+  File(r.outPath).writeAsBytesSync(img.encodeJpg(out, quality: r.jpegQuality));
+  return r.outPath;
 }
 
 /// Plain data carried into the isolate (all fields sendable).

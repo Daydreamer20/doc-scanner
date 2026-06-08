@@ -16,6 +16,7 @@ class CameraOverlay extends StatelessWidget {
     required this.onToggleFlash,
     required this.onToggleAuto,
     required this.onOpenReview,
+    required this.onIdScan,
   });
 
   /// True when every auto-capture precondition is met (big, steady, sharp) — the
@@ -33,6 +34,7 @@ class CameraOverlay extends StatelessWidget {
   final VoidCallback onToggleFlash;
   final VoidCallback onToggleAuto;
   final VoidCallback onOpenReview;
+  final VoidCallback onIdScan;
 
   @override
   Widget build(BuildContext context) {
@@ -50,6 +52,12 @@ class CameraOverlay extends StatelessWidget {
                   onTap: onToggleFlash,
                 ),
                 const Spacer(),
+                _RoundIcon(
+                  icon: Icons.badge_outlined,
+                  label: 'ID',
+                  onTap: onIdScan,
+                ),
+                const SizedBox(width: 8),
                 _RoundIcon(
                   icon: Icons.crop_free,
                   active: autoCapture,

@@ -1,7 +1,7 @@
 name: doc_scanner
 description: Professional-grade Flutter document scanner (CamScanner/Adobe Scan class).
 publish_to: "none"
-version: 1.0.2+3
+version: 1.0.3+4
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -45,6 +45,8 @@ dependencies:
   intl: ^0.19.0             # Date formatting in the gallery
   permission_handler: ^11.3.1  # Runtime camera/storage permission requests
   gal: ^2.3.0                   # Save processed scans to the device photo gallery
+  share_plus: ^10.1.4           # OS share sheet for exported images / Word / PDF files
+  archive: ^3.6.1               # Zip builder for minimal OOXML (.docx) Word export
 
 dev_dependencies:
   flutter_test:

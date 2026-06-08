@@ -10,13 +10,16 @@ import '../../../../core/constants/app_constants.dart';
 import '../../../../core/errors/failures.dart';
 import '../../../../core/utils/image_utils.dart';
 import '../../domain/entities/document_page.dart';
+import '../../domain/entities/export_options.dart';
 import '../../domain/entities/quadrilateral.dart';
 import '../../domain/entities/scanned_document.dart';
 import '../../domain/repositories/scanner_repository.dart';
 import '../../domain/usecases/detect_edges.dart';
 import '../../domain/usecases/detect_edges_in_file.dart';
 import '../../domain/usecases/enhance_image.dart';
+import '../../domain/usecases/export_images.dart';
 import '../../domain/usecases/export_pdf.dart';
+import '../../domain/usecases/export_word.dart';
 import '../../domain/usecases/generate_thumbnails.dart';
 import '../../domain/usecases/warp_perspective.dart';
 
@@ -42,6 +45,8 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
     required WarpPerspective warpPerspective,
     required EnhanceImage enhanceImage,
     required ExportPdf exportPdf,
+    required ExportImages exportImages,
+    required ExportWord exportWord,
     required GenerateThumbnails generateThumbnails,
     required ScannerRepository repository,
     Uuid? uuid,
@@ -50,6 +55,8 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         _warpPerspective = warpPerspective,
         _enhanceImage = enhanceImage,
         _exportPdf = exportPdf,
+        _exportImages = exportImages,
+        _exportWord = exportWord,
         _generateThumbnails = generateThumbnails,
         _repository = repository,
         _uuid = uuid ?? const Uuid(),
@@ -64,6 +71,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
     on<ThumbnailsRequested>(_onThumbnailsRequested);
     on<CornersConfirmed>(_onCornersConfirmed);
     on<PageReEdited>(_onPageReEdited);
+    on<IdScanCaptured>(_onIdScanCaptured);
     on<PagesReordered>(_onPagesReordered);
     on<ExportRequested>(_onExportRequested);
     on<ScannerReset>(_onReset);
@@ -74,6 +82,8 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
   final WarpPerspective _warpPerspective;
   final EnhanceImage _enhanceImage;
   final ExportPdf _exportPdf;
+  final ExportImages _exportImages;
+  final ExportWord _exportWord;
   final GenerateThumbnails _generateThumbnails;
   final ScannerRepository _repository;
   final Uuid _uuid;
@@ -404,6 +414,34 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
     });
   }
 
+  /// ID mode: hand the two stills to the repo (auto-crop + compose), then append
+  /// the single combined page.
+  Future<void> _onIdScanCaptured(
+    IdScanCaptured e,
+    Emitter<ScannerState> emit,
+  ) async {
+    emit(state.copyWith(status: ScannerStatus.processing, clearFailure: true));
+    final result = await _repository.composeIdScan(e.frontPath, e.backPath);
+    result.fold(
+      (f) => emit(_fail(f)),
+      (composed) {
+        final page = DocumentPage(
+          id: _uuid.v4(),
+          originalImagePath: e.frontPath,
+          processedImagePath: composed,
+          filter: FilterType.auto,
+          order: state.pages.length,
+        );
+        emit(
+          state.copyWith(
+            status: ScannerStatus.documentReady,
+            pages: [...state.pages, page],
+          ),
+        );
+      },
+    );
+  }
+
   void _onPagesReordered(PagesReordered e, Emitter<ScannerState> emit) {
     final pages = [...state.pages];
     var newIndex = e.newIndex;
@@ -436,18 +474,44 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
     // Persist metadata first (so the gallery has it even if sharing is cancelled).
     await _repository.saveDocument(document);
 
-    final pdf = await _exportPdf(
-      ExportPdfParams(document: document, searchable: e.searchable),
-    );
-    pdf.fold(
-      (f) => emit(_fail(f)),
-      (path) => emit(
-        state.copyWith(
-          status: ScannerStatus.documentReady,
-          exportedPdfPath: path,
-        ),
-      ),
-    );
+    switch (e.format) {
+      case ExportFormat.pdf:
+        final r = await _exportPdf(
+          ExportPdfParams(document: document, searchable: e.searchable),
+        );
+        r.fold(
+          (f) => emit(_fail(f)),
+          (path) => emit(state.copyWith(
+            status: ScannerStatus.documentReady,
+            exportedFiles: [path],
+            exportedFormat: ExportFormat.pdf,
+          )),
+        );
+      case ExportFormat.image:
+        final r = await _exportImages(
+          ExportImagesParams(document: document, quality: e.quality),
+        );
+        r.fold(
+          (f) => emit(_fail(f)),
+          (paths) => emit(state.copyWith(
+            status: ScannerStatus.documentReady,
+            exportedFiles: paths,
+            exportedFormat: ExportFormat.image,
+          )),
+        );
+      case ExportFormat.word:
+        final r = await _exportWord(
+          ExportWordParams(document: document, quality: e.quality),
+        );
+        r.fold(
+          (f) => emit(_fail(f)),
+          (path) => emit(state.copyWith(
+            status: ScannerStatus.documentReady,
+            exportedFiles: [path],
+            exportedFormat: ExportFormat.word,
+          )),
+        );
+    }
   }
 
   void _onReset(ScannerReset e, Emitter<ScannerState> emit) {

@@ -5,7 +5,7 @@ class AppConstants {
 
   /// Short build identifier shown in the camera debug readout, so we can confirm
   /// which APK is actually installed. Bump on each diagnostic build.
-  static const String buildTag = 'diag2';
+  static const String buildTag = 'diag3';
 
   /// Master switch for the temporary on-screen detection debug readout.
   static const bool showDetectionDebug = true;

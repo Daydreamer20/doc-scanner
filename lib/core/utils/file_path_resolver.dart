@@ -40,6 +40,31 @@ class FilePathResolver {
     return p.join(dir.path, '$name.pdf');
   }
 
+  /// A path for an exported, user-facing file (image / Word / etc.) in the same
+  /// exports dir as PDFs, named from the (sanitised) [title]. [suffix] keeps the
+  /// per-page images of one export distinct (e.g. `Invoice_p1.jpg`).
+  Future<String> newExportPath(
+    String title,
+    String extension, {
+    String? suffix,
+  }) async {
+    final dir = await _ensure(AppConstants.pdfSubDir);
+    final safe = title
+        .replaceAll(RegExp(r'[^\w\s-]'), '')
+        .trim()
+        .replaceAll(RegExp(r'\s+'), '_');
+    final base = safe.isEmpty ? 'scan_${_uuid.v4()}' : safe;
+    final suf = suffix == null ? '' : '_$suffix';
+    return p.join(dir.path, '$base$suf.$extension');
+  }
+
+  /// A fresh path in the cache dir for an intermediate file (e.g. a downscaled
+  /// image embedded into a Word doc).
+  Future<String> newTempPath(String extension) async {
+    final dir = await getTemporaryDirectory();
+    return p.join(dir.path, 'exp_${_uuid.v4()}.$extension');
+  }
+
   /// The cache directory itself — used as the destination for the (transient)
   /// filter-carousel thumbnails.
   Future<String> tempDirPath() async => (await getTemporaryDirectory()).path;

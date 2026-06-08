@@ -23,6 +23,7 @@ void main() {
           onToggleFlash: () {},
           onToggleAuto: () {},
           onOpenReview: () {},
+          onIdScan: () {},
         ),
       ),
     );

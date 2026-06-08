@@ -118,9 +118,14 @@ class _EditPageState extends State<EditPage> {
     }
   }
 
-  void _rotate() {
+  void _rotateRight() {
     if (_submitting) return;
     setState(() => _quarterTurns = (_quarterTurns + 1) % 4);
+  }
+
+  void _rotateLeft() {
+    if (_submitting) return;
+    setState(() => _quarterTurns = (_quarterTurns + 3) % 4); // −90° ≡ +270°
   }
 
   @override
@@ -137,9 +142,14 @@ class _EditPageState extends State<EditPage> {
         ),
         actions: [
           IconButton(
+            icon: const Icon(Icons.rotate_left),
+            tooltip: 'Rotate left',
+            onPressed: _submitting ? null : _rotateLeft,
+          ),
+          IconButton(
             icon: const Icon(Icons.rotate_right),
-            tooltip: 'Rotate 90°',
-            onPressed: _submitting ? null : _rotate,
+            tooltip: 'Rotate right',
+            onPressed: _submitting ? null : _rotateRight,
           ),
           PopupMenuButton<PaperSize>(
             icon: const Icon(Icons.aspect_ratio),

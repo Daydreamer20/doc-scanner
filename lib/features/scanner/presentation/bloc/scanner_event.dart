@@ -102,6 +102,16 @@ class PageReEdited extends ScannerEvent {
   List<Object?> get props => [pageId, corners, filter, quarterTurns, paperSize];
 }
 
+/// Two ID-card stills (front then back) captured in ID mode — auto-crop each and
+/// compose them onto ONE page, then append it.
+class IdScanCaptured extends ScannerEvent {
+  const IdScanCaptured(this.frontPath, this.backPath);
+  final String frontPath;
+  final String backPath;
+  @override
+  List<Object?> get props => [frontPath, backPath];
+}
+
 /// Drag-reorder in the multi-page review screen.
 class PagesReordered extends ScannerEvent {
   const PagesReordered(this.oldIndex, this.newIndex);
@@ -111,13 +121,21 @@ class PagesReordered extends ScannerEvent {
   List<Object?> get props => [oldIndex, newIndex];
 }
 
-/// Build + share the PDF. [searchable] embeds an OCR text layer.
+/// Build + share an export in [format] at [quality]. [searchable] embeds an OCR
+/// text layer (PDF only).
 class ExportRequested extends ScannerEvent {
-  const ExportRequested(this.title, {this.searchable = false});
+  const ExportRequested(
+    this.title, {
+    this.format = ExportFormat.pdf,
+    this.quality = ExportQuality.regular,
+    this.searchable = false,
+  });
   final String title;
+  final ExportFormat format;
+  final ExportQuality quality;
   final bool searchable;
   @override
-  List<Object?> get props => [title, searchable];
+  List<Object?> get props => [title, format, quality, searchable];
 }
 
 /// Start a fresh scan session.
